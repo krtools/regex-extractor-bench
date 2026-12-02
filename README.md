@@ -1,5 +1,7 @@
 # Regex Extractor Bench
 
+**Open it: https://krtools.github.io/regex-extractor-bench/**
+
 A single-page tool for building regex extractors against real data. Paste or drop CSV, NDJSON or plain lines, write one or more regexes, and see what they match, what they extract, and what is still unmatched. Then export the regexes as JavaScript.
 
 Everything runs in the browser. Data never leaves the tab.
