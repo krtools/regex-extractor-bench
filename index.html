@@ -78,7 +78,7 @@ select.field{padding:4px 6px}
 .databar .hint{margin-left:auto;color:var(--ink-3)}
 
 /* panes */
-.grid{--exw:350px;flex:1;min-height:0;display:grid;gap:10px;grid-template-columns:min(var(--exw),70%) minmax(0,1fr) minmax(250px,330px)}
+.grid{--exw:350px;flex:1 0 auto;height:0;min-height:420px;display:grid;gap:10px;grid-template-columns:min(var(--exw),70%) minmax(0,1fr) minmax(250px,330px)}
 #paneEx{position:relative}
 #exResize{position:absolute;top:0;right:0;bottom:0;width:7px;cursor:col-resize;touch-action:none;z-index:2}
 #exResize::after{content:"";position:absolute;top:50%;right:2px;width:3px;height:36px;margin-top:-18px;border-radius:2px;background:var(--line)}
@@ -142,6 +142,7 @@ select.field{padding:4px 6px}
 #lines.nowrap .tx{white-space:pre}
 #lines.novals .vals{display:none}
 mark{color:inherit;border-radius:2px;background:color-mix(in srgb,var(--c) 16%,transparent);box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--c) 50%,transparent)}
+.cut{display:inline-block;width:2px;height:1em;vertical-align:text-bottom;margin:0 1px;border-radius:1px;background:var(--c);opacity:.75}
 mark.g{background:color-mix(in srgb,var(--c) 38%,transparent);box-shadow:inset 0 -2px 0 var(--c)}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:1px 4px 1px 10px;font-size:12px;background:var(--accent-soft);max-width:100%}
 .chip code{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:32ch}
@@ -187,7 +188,7 @@ body.dragging::after{content:"Drop to load this file";position:fixed;inset:10px;
 }
 @media (max-width:760px){
   html,body{height:auto}
-  .grid{display:flex;flex-direction:column}
+  .grid{display:flex;flex-direction:column;height:auto;min-height:0}
   .pane{max-height:75vh}
   #paneEx{max-height:none}
   #exResize{display:none}
@@ -244,6 +245,7 @@ body.dragging::after{content:"Drop to load this file";position:fixed;inset:10px;
         <button data-f="matched" title="Lines at least one enabled extractor matches">Matched</button>
         <button data-f="selected" id="segSel" title="Lines the selected extractor matches">Selected</button>
         <button data-f="overlap" title="Lines matched by two or more extractors">Overlap</button>
+        <button data-f="stripped" title="Matched lines with every match removed, to see what is left over">w/o Matches</button>
       </div>
       <input class="field" id="search" placeholder="Filter lines: text or /regex/i" spellcheck="false" autocomplete="off">
       <span id="chipSlot"></span>
@@ -698,6 +700,7 @@ function getView(){
     if(f==='matched'&&!c) continue;
     if(f==='unmatched'&&c) continue;
     if(f==='overlap'&&c<2) continue;
+    if(f==='stripped'&&!c) continue;
     if(f==='selected'){ if(state.selected===UN){ if(c) continue; } else if(state.selected===ALL){ if(!c) continue; } else if(!selRes||!selRes.hit[i]) continue; }
     if(vf!=null){
       if(!vRes||!vRes.hit[i]) continue;
@@ -829,6 +832,19 @@ function renderText(text, ivs){
   }
   return h;
 }
+// The line with every matched span removed; a thin tick in the extractor's colour marks each removal.
+function renderStripped(text, cuts){
+  cuts.sort(function(a,b){ return a.s-b.s||b.e-a.e; });
+  var h='', pos=0;
+  for(var i=0;i<cuts.length;i++){
+    var c=cuts[i];
+    if(c.e<=pos) continue;
+    if(c.s>pos) h+=esc(text.slice(pos,c.s));
+    h+='<i class="cut" style="--c:var(--x'+c.c+')" title="'+esc(c.name+' removed: '+text.slice(Math.max(c.s,pos),c.e))+'"></i>';
+    pos=c.e;
+  }
+  return h+esc(text.slice(pos));
+}
 function renderLines(){
   var view=getView(), ps=state.pageSize, pages=Math.max(1,Math.ceil(view.length/ps));
   if(state.page>=pages) state.page=pages-1; if(state.page<0) state.page=0;
@@ -837,19 +853,20 @@ function renderLines(){
   exs.sort(function(a,b){ return (b.id===state.selected)-(a.id===state.selected); });
   var h='', LIMIT=4000;
   for(var x=0;x<slice.length;x++){
-    var idx=slice[x], full=recs[idx], text=full.length>LIMIT?full.slice(0,LIMIT):full, strong=[], weak=[], vals='';
+    var idx=slice[x], full=recs[idx], text=full.length>LIMIT?full.slice(0,LIMIT):full, strong=[], weak=[], vals='', cuts=[];
     for(var k=0;k<exs.length;k++){
       var ex=exs[k], r=rt[ex.id]; if(!r.result.hit[idx]) continue;
       var ms=lineMatches(ex,r,text);
       for(var q=0;q<ms.length;q++){
         var m=ms[q];
+        if(m.e>m.s) cuts.push({s:m.s,e:m.e,c:ex.color,name:ex.name});
         if(m.grp){ if(m.ge>m.gs) strong.push({s:m.gs,e:m.ge,c:ex.color,k:'g',name:ex.name}); if(m.e>m.s) weak.push({s:m.s,e:m.e,c:ex.color,k:'m',name:ex.name}); }
         else if(m.e>m.s) strong.push({s:m.s,e:m.e,c:ex.color,k:'g',name:ex.name});
         if(q<3) vals+='<b style="--c:var(--x'+ex.color+')" title="'+esc(ex.name+' = '+m.val)+'">'+(m.val===''?'∅':esc(m.val))+'</b>';
       }
     }
     var f=cov.first[idx], stripe=f>=0&&state.extractors[f]?' style="--c:var(--x'+state.extractors[f].color+')"':'';
-    h+='<div class="ln"'+stripe+'><span class="no">'+state.nums[idx]+'</span><span class="tx">'+renderText(text,strong.concat(weak))+
+    h+='<div class="ln"'+stripe+'><span class="no">'+state.nums[idx]+'</span><span class="tx">'+(state.filter==='stripped'?renderStripped(text,cuts):renderText(text,strong.concat(weak)))+
        (full.length>LIMIT?'<span class="more"> … +'+fmtN(full.length-LIMIT)+' chars</span>':'')+'</span><span class="vals">'+vals+'</span></div>';
   }
   if(!slice.length) h='<div class="empty" style="font-family:var(--sans)">'+(recs.length?'No lines match this filter.':'Paste text anywhere on this page, or drop a file, to get started.')+'</div>';
