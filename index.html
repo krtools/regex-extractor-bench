@@ -314,6 +314,7 @@ body.dragging::after{content:"Drop to load this file";position:fixed;inset:10px;
         <button data-k="json">JSON (save / load)</button>
       </div>
       <label id="esmWrap"><input type="checkbox" id="esm"> ES module exports</label>
+      <label id="tsWrap"><input type="checkbox" id="ts"> TypeScript</label>
     </div>
     <textarea class="code" id="exportCode" spellcheck="false" readonly></textarea>
     <div class="row">
@@ -331,7 +332,7 @@ var $ = function(s){ return document.querySelector(s); };
 var esc = function(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
 var fmtN = function(n){ return n.toLocaleString('en-US'); };
 var pct = function(a,b){ return b ? (a/b*100).toFixed(1)+'%' : '0%'; };
-var NCOL = 8, UN = '__un', ALL = '__all';
+var NCOL = 8, UN = '__un', ALL = '__all', TS = false;
 
 /* ---------- functions shared with the worker (must stay self-contained) ---------- */
 function parseTemplate(t){
@@ -409,7 +410,7 @@ var state = {
   columns:[], records:[], nums:[], skipped:0,
   extractors:[], selected:UN,
   filter:'all', valueFilter:null, shapeFilter:null, search:'', page:0, pageSize:100, wrap:true, showVals:true,
-  aggSort:'count', aggQuery:'', aggLimit:300, mask:'digits', exportKind:'functions', esm:false
+  aggSort:'count', aggQuery:'', aggLimit:300, mask:'digits', exportKind:'functions', esm:false, ts:false
 };
 var rt = {};            // runtime per extractor id: {re, reD, get, error, groupCount, groupNames, result, pending, job}
 var cov = {n:0, count:new Uint8Array(0), first:new Int8Array(0), firstCounts:[], unmatched:0, version:0};
@@ -421,7 +422,7 @@ var saveTimer=null;
 function save(){
   clearTimeout(saveTimer);
   saveTimer=setTimeout(function(){
-    store('reb:v1',{extractors:state.extractors.map(plain), pageSize:state.pageSize, wrap:state.wrap, showVals:state.showVals, exportKind:state.exportKind, esm:state.esm});
+    store('reb:v1',{extractors:state.extractors.map(plain), pageSize:state.pageSize, wrap:state.wrap, showVals:state.showVals, exportKind:state.exportKind, esm:state.esm, ts:state.ts});
   },400);
 }
 function plain(ex){ return {name:ex.name, source:ex.source, flags:ex.flags, mode:ex.mode, group:ex.group, template:ex.template, caseTf:ex.caseTf, strip:ex.strip, replaces:ex.replaces, enabled:ex.enabled}; }
@@ -1064,7 +1065,7 @@ aggMenu.addEventListener('click',function(e){
     else groups.push([sel?upper(sel.name,state.extractors.indexOf(sel))+'_VALUES':'UNMATCHED_SHAPES',rows.map(function(r){ return r[0]; })]);
     var names=unique(groups.map(function(g){ return g[0]; }));
     copyText(groups.map(function(g,i){
-      return 'const '+names[i]+' = ['+(g[1].length?'\n'+g[1].map(function(v){ return '  '+JSON.stringify(v)+','; }).join('\n')+'\n':'')+'];';
+      return 'const '+names[i]+' = ['+(g[1].length?'\n'+g[1].map(function(v){ return '  '+JSON.stringify(v)+','; }).join('\n')+'\n':'')+(state.ts?'] as const;':'];');
     }).join('\n\n')+'\n','Copied '+groups.length+' JS array'+(groups.length===1?'':'s'));
   }
 });
@@ -1131,11 +1132,11 @@ function camel(name,i){ var p=identParts(name); if(!p.length) return 'extractor'
 function pascal(name,i){ var c=camel(name,i).replace(/^_/,''); return c.charAt(0).toUpperCase()+c.slice(1); }
 function upper(name,i){ var p=identParts(name); var s=p.length?p.join('_').toUpperCase():'EXTRACTOR_'+(i+1); return /^\d/.test(s)?'_'+s:s; }
 function unique(names){ var seen={}; return names.map(function(n){ if(seen[n]){ seen[n]++; return n+seen[n]; } seen[n]=1; return n; }); }
-function groupRef(g){ return /^\d+$/.test(g)?'m['+g+']':(/^[A-Za-z_$][\w$]*$/.test(g)?'m.groups.'+g:'m.groups['+JSON.stringify(g)+']'); }
+function groupRef(g){ return /^\d+$/.test(g)?'m['+g+']':(/^[A-Za-z_$][\w$]*$/.test(g)?(TS?'m.groups!.':'m.groups.')+g:(TS?'m.groups![':'m.groups[')+JSON.stringify(g)+']'); }
 function pickExpr(ex){
   var b=basePick(ex);
   var reps=ex.replaces.filter(function(p){ return p.find; });
-  if(!ex.caseTf&&!ex.strip&&!reps.length) return b;
+  if(!ex.caseTf&&!ex.strip&&!reps.length) return TS&&ex.mode==='group'?'('+b+" ?? '')":b;
   if(ex.mode==='group') b='('+b+" ?? '')";
   reps.forEach(function(p){ b+='.replace('+new RegExp(p.find,p.flags).toString()+', '+JSON.stringify(p.to)+')'; });
   if(ex.strip) b+=".replace(/[\\p{P}\\p{S}]/gu, '')";
@@ -1156,7 +1157,7 @@ function describe(ex){ return (ex.mode==='group'?'group '+ex.group:ex.mode==='te
 function genCode(kind){
   if(kind==='json') return JSON.stringify(state.extractors.map(plain),null,2);
   var exs=state.extractors.filter(function(ex){ return ex.enabled&&ex.source&&rt[ex.id]&&rt[ex.id].re&&!rt[ex.id].error; });
-  var n=state.records.length, ep=state.esm?'export ':'', L=[];
+  var n=state.records.length, ep=state.esm?'export ':'', L=[], ts=TS=!!state.ts;
   var tgt=state.target===''?(state.activeFormat==='csv'?'each whole row':'each whole line'):
     (state.activeFormat==='csv'?'CSV column "'+((state.columns[+state.target]||{}).label||state.target)+'"':'JSON field "'+state.target+'"');
   L.push('// Built with Regex Extractor Bench against '+(state.sourceName||'data')+' ('+fmtN(n)+' records).');
@@ -1173,18 +1174,18 @@ function genCode(kind){
       var g=ex.flags.indexOf('g')>=0;
       L.push('const '+cn[i]+'_RE = '+literal(ex)+';');
       L.push('/** '+ex.name+': '+describe(ex)+' ('+stat(ex)+'). Returns '+(g?'every value found in the line.':'the value, or null when the line does not match.')+' */');
-      L.push(ep+'function extract'+fn[i]+'(line) {');
+      L.push(ep+'function extract'+fn[i]+(ts?'(line: string): '+(g?'string[]':'string | null')+' {':'(line) {'));
       if(g) L.push('  return Array.from(line.matchAll('+cn[i]+'_RE), (m) => '+pickExpr(ex)+');');
       else { L.push('  const m = '+cn[i]+'_RE.exec(line);'); L.push('  return m ? '+pickExpr(ex)+' : null;'); }
       L.push('}'); L.push('');
     });
   } else {
-    L.push(ep+'const EXTRACTORS = [');
+    L.push(ep+'const EXTRACTORS'+(ts?': { name: string; re: RegExp; pick: (m: RegExpMatchArray) => string }[]':'')+' = [');
     exs.forEach(function(ex){ L.push('  { name: '+JSON.stringify(ex.name)+', re: '+literal(ex)+', pick: (m) => '+pickExpr(ex)+' }, // '+stat(ex)); });
     L.push('];'); L.push('');
     L.push('/** Every extractor that matches, keyed by name. Patterns with the g flag give an array of values. */');
-    L.push(ep+'function extract(line) {');
-    L.push('  const out = {};');
+    L.push(ep+'function extract'+(ts?'(line: string): Record<string, string | string[]> {':'(line) {'));
+    L.push('  const out'+(ts?': Record<string, string | string[]>':'')+' = {};');
     L.push('  for (const { name, re, pick } of EXTRACTORS) {');
     L.push('    if (re.global) {');
     L.push('      const all = Array.from(line.matchAll(re), pick);');
@@ -1197,7 +1198,7 @@ function genCode(kind){
     L.push('  return out;');
     L.push('}'); L.push('');
     L.push('/** The first extractor that matches, in list order, or null. */');
-    L.push(ep+'function classify(line) {');
+    L.push(ep+'function classify'+(ts?'(line: string): { name: string; value: string } | null {':'(line) {'));
     L.push('  for (const { name, re, pick } of EXTRACTORS) {');
     L.push('    re.lastIndex = 0;');
     L.push('    const m = re.exec(line);');
@@ -1212,7 +1213,7 @@ function renderExport(){
   var k=state.exportKind, ta=$('#exportCode');
   Array.prototype.forEach.call($('#exportSeg').children,function(b){ b.setAttribute('aria-pressed',b.dataset.k===k); });
   ta.value=genCode(k); ta.readOnly=k!=='json';
-  $('#btnImport').hidden=k!=='json'; $('#esmWrap').hidden=k==='json'; $('#esm').checked=state.esm;
+  $('#btnImport').hidden=k!=='json'; $('#esmWrap').hidden=k==='json'; $('#esm').checked=state.esm; $('#tsWrap').hidden=k==='json'||k==='literals'; $('#ts').checked=state.ts;
   var off=state.extractors.filter(function(ex){ return !ex.enabled||!ex.source||(rt[ex.id]&&rt[ex.id].error); }).length;
   $('#exportNote').textContent=k==='json'?'Keep this JSON to restore the list later. Paste one here and load it to replace the current extractors.'
     :(off?off+' extractor'+(off>1?'s are':' is')+' left out (switched off, empty or invalid).':'Extractors are emitted in list order.');
@@ -1220,6 +1221,7 @@ function renderExport(){
 $('#btnExport').addEventListener('click',function(){ renderExport(); dlgExport.showModal(); });
 $('#exportSeg').addEventListener('click',function(e){ if(e.target.dataset.k){ state.exportKind=e.target.dataset.k; renderExport(); save(); } });
 $('#esm').addEventListener('change',function(e){ state.esm=e.target.checked; renderExport(); save(); });
+$('#ts').addEventListener('change',function(e){ state.ts=e.target.checked; renderExport(); save(); });
 $('#btnCopyCode').addEventListener('click',function(){ copyText($('#exportCode').value,'Copied to clipboard'); });
 $('#btnImport').addEventListener('click',function(){
   var arr; try{ arr=JSON.parse($('#exportCode').value); }catch(e){ toast('That is not valid JSON: '+e.message); return; }
@@ -1252,7 +1254,7 @@ if([100,250,1000].indexOf(saved.pageSize)>=0) state.pageSize=saved.pageSize;
 if(typeof saved.wrap==='boolean') state.wrap=saved.wrap;
 if(typeof saved.showVals==='boolean') state.showVals=saved.showVals;
 if(saved.exportKind) state.exportKind=saved.exportKind;
-state.esm=!!saved.esm;
+state.esm=!!saved.esm; state.ts=!!saved.ts;
 $('#pageSize').value=state.pageSize; $('#wrap').checked=state.wrap; $('#showVals').checked=state.showVals;
 (Array.isArray(saved.extractors)&&saved.extractors.length?saved.extractors:SAMPLE_EXTRACTORS).forEach(function(p){ addExtractor(p); });
 state.selected=state.extractors[0].id;
