@@ -162,6 +162,10 @@ mark.g{background:color-mix(in srgb,var(--c) 38%,transparent);box-shadow:inset 0
 .agg .n{font-variant-numeric:tabular-nums;font-weight:600;position:relative}
 .agg .p{font-variant-numeric:tabular-nums;color:var(--ink-3);min-width:6ch;text-align:right;position:relative}
 #aggQuery{flex:1 1 100px;font-size:13px}
+.menu-wrap{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 4px);z-index:6;min-width:150px;display:flex;flex-direction:column;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgb(0 0 0 / .22)}
+.menu button{border:0;background:transparent;text-align:left;padding:6px 10px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.menu button:hover,.menu button:focus-visible{background:var(--accent-soft)}
 
 /* dialogs */
 dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:0;width:min(860px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
@@ -259,7 +263,14 @@ body.dragging::after{content:"Drop to load this file";position:fixed;inset:10px;
   <section class="pane" id="paneAgg">
     <div class="pane-head">
       <span class="label grow" id="aggTitle">Values</span>
-      <button class="btn small" id="aggCopy" title="Copy value and count as tab-separated rows">Copy TSV</button>
+      <div class="menu-wrap">
+        <button class="btn small" id="aggCopy" aria-haspopup="menu" aria-expanded="false" aria-controls="aggMenu">Copy… ▾</button>
+        <div class="menu" id="aggMenu" role="menu" hidden>
+          <button role="menuitem" data-c="values" title="One value per line, in the order shown">Values only</button>
+          <button role="menuitem" data-c="tsv" title="Value and count as tab-separated rows">TSV</button>
+          <button role="menuitem" data-c="js" title="A const array of values per extractor, e.g. ORDER_ID_VALUES">JS arrays</button>
+        </div>
+      </div>
     </div>
     <div class="pane-head">
       <input class="field" id="aggQuery" placeholder="Filter values" spellcheck="false" autocomplete="off">
@@ -1032,8 +1043,30 @@ $('#aggQuery').addEventListener('input',function(e){ state.aggQuery=e.target.val
 $('#aggSort').addEventListener('click',function(e){ if(e.target.dataset.s){ state.aggSort=e.target.dataset.s; renderAggs(); } });
 $('#maskSeg').addEventListener('click',function(e){ if(e.target.dataset.m){ state.mask=e.target.dataset.m; state.shapeFilter=null; relines(); renderAggs(); } });
 $('#aggFoot').addEventListener('click',function(e){ if(e.target.id==='aggMore'){ state.aggLimit+=1000; renderAggs(); } });
-$('#aggCopy').addEventListener('click',function(){
-  copyText(aggRows.map(function(r){ return (r[2]?r[2].name.replace(/[\t\n]/g,' ')+'\t':'')+r[0].replace(/[\t\n]/g,' ')+'\t'+r[1]; }).join('\n'),'Copied '+fmtN(aggRows.length)+' rows as TSV');
+var aggMenu=$('#aggMenu');
+function toggleAggMenu(open){ aggMenu.hidden=!open; $('#aggCopy').setAttribute('aria-expanded',open); if(open) aggMenu.firstElementChild.focus(); }
+$('#aggCopy').addEventListener('click',function(){ toggleAggMenu(aggMenu.hidden); });
+document.addEventListener('mousedown',function(e){ if(!aggMenu.hidden&&!e.target.closest('.menu-wrap')) toggleAggMenu(false); });
+document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&!aggMenu.hidden){ toggleAggMenu(false); $('#aggCopy').focus(); } });
+aggMenu.addEventListener('click',function(e){
+  var kind=e.target.dataset.c; if(!kind) return;
+  toggleAggMenu(false);
+  var rows=aggRows, n=fmtN(rows.length), flat=function(s){ return s.replace(/[\t\r\n]/g,' '); };
+  if(kind==='values') copyText(rows.map(function(r){ return r[0].replace(/[\r\n]/g,' '); }).join('\n'),'Copied '+n+' values');
+  else if(kind==='tsv') copyText(rows.map(function(r){ return (r[2]?flat(r[2].name)+'\t':'')+flat(r[0])+'\t'+r[1]; }).join('\n'),'Copied '+n+' rows as TSV');
+  else {
+    // One const per extractor, values in the order currently shown.
+    var groups=[], sel=selEx();
+    if(state.selected===ALL) state.extractors.forEach(function(ex,i){
+      var vals=rows.filter(function(r){ return r[2]===ex; }).map(function(r){ return r[0]; });
+      if(vals.length) groups.push([upper(ex.name,i)+'_VALUES',vals]);
+    });
+    else groups.push([sel?upper(sel.name,state.extractors.indexOf(sel))+'_VALUES':'UNMATCHED_SHAPES',rows.map(function(r){ return r[0]; })]);
+    var names=unique(groups.map(function(g){ return g[0]; }));
+    copyText(groups.map(function(g,i){
+      return 'const '+names[i]+' = ['+(g[1].length?'\n'+g[1].map(function(v){ return '  '+JSON.stringify(v)+','; }).join('\n')+'\n':'')+'];';
+    }).join('\n\n')+'\n','Copied '+groups.length+' JS array'+(groups.length===1?'':'s'));
+  }
 });
 
 /* ---------- data events ---------- */
