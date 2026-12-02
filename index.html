@@ -1132,10 +1132,10 @@ function genCode(kind){
   if(!exs.length){ L.push('// No enabled extractors with a valid pattern yet.'); return L.join('\n'); }
   var stat=function(ex){ var res=resultOf(ex); return res?pct(res.lineCount,n)+' of lines, '+fmtN(res.values.length)+' distinct':'not measured'; };
   if(kind==='literals'){
-    var names=unique(exs.map(camel));
+    var names=unique(exs.map(function(ex,i){ return camel(ex.name,i); }));
     exs.forEach(function(ex,i){ L.push('// '+ex.name+': '+describe(ex)+' · '+stat(ex)); L.push(ep+'const '+names[i]+' = '+literal(ex)+';'); L.push(''); });
   } else if(kind==='functions'){
-    var cn=unique(exs.map(upper)), fn=unique(exs.map(pascal));
+    var cn=unique(exs.map(function(ex,i){ return upper(ex.name,i); })), fn=unique(exs.map(function(ex,i){ return pascal(ex.name,i); }));
     exs.forEach(function(ex,i){
       var g=ex.flags.indexOf('g')>=0;
       L.push('const '+cn[i]+'_RE = '+literal(ex)+';');
