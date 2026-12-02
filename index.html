@@ -1,0 +1,1231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Paste or drop CSV, NDJSON or plain lines, build regex extractors against them, see value counts and unmatched lines, and export the regexes as JavaScript.">
+<title>Regex Extractor Bench</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a three-pane bench. Extractors (left) drive highlighted lines (centre) and value counts (right);
+   a coverage strip across the top shows how much of the data is still unmatched. */
+:root{
+  --bg:#eceff3; --panel:#fbfcfd; --panel-2:#f1f4f7; --line:#d3dae3; --line-2:#e4e9ef;
+  --ink:#17202b; --ink-2:#4f5d6d; --ink-3:#8290a0;
+  --accent:#3346a8; --on-accent:#ffffff; --accent-soft:#e3e7f8;
+  --bad:#b3261e; --bad-soft:#fbe9e7; --warn:#8a5a00;
+  --x0:#e8590c; --x1:#0c8599; --x2:#6741d9; --x3:#c2255c; --x4:#2f9e44; --x5:#1971c2; --x6:#b57a00; --x7:#862e9c;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#11151b; --panel:#181d25; --panel-2:#1e242e; --line:#2d3643; --line-2:#242b36;
+  --ink:#e3e8ef; --ink-2:#a2adbb; --ink-3:#6c7888;
+  --accent:#a3b0ff; --on-accent:#10152e; --accent-soft:#252c4d;
+  --bad:#ff8a80; --bad-soft:#3a1d1b; --warn:#f0c060;
+  --x0:#ff922b; --x1:#3bc9db; --x2:#9f85ff; --x3:#f783ac; --x4:#69db7c; --x5:#4dabf7; --x6:#ffd43b; --x7:#da77f2;
+  color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#11151b; --panel:#181d25; --panel-2:#1e242e; --line:#2d3643; --line-2:#242b36;
+  --ink:#e3e8ef; --ink-2:#a2adbb; --ink-3:#6c7888;
+  --accent:#a3b0ff; --on-accent:#10152e; --accent-soft:#252c4d;
+  --bad:#ff8a80; --bad-soft:#3a1d1b; --warn:#f0c060;
+  --x0:#ff922b; --x1:#3bc9db; --x2:#9f85ff; --x3:#f783ac; --x4:#69db7c; --x5:#4dabf7; --x6:#ffd43b; --x7:#da77f2;
+  color-scheme:dark }
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);display:flex;flex-direction:column;gap:10px;
+  padding-block:12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mono{font-family:var(--mono)}
+.num{font-variant-numeric:tabular-nums}
+
+/* controls */
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 11px;cursor:pointer;white-space:nowrap;font-weight:500}
+.btn:hover{border-color:var(--ink-3)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.small{padding:2px 8px;font-size:12px}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--ink-2)}
+.btn.ghost:hover{background:var(--panel-2);color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:default}
+.field{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:4px 8px;min-width:0}
+select.field{padding:4px 6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
+.seg button{border:0;background:transparent;padding:4px 10px;cursor:pointer;border-right:1px solid var(--line);font-size:13px;color:var(--ink-2);max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.label{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);font-weight:600}
+.pill{font-size:11px;border-radius:99px;padding:1px 8px;background:var(--accent-soft);color:var(--ink);font-weight:500}
+
+/* top */
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.brand{font-size:16px;font-weight:600;margin:0;letter-spacing:-.01em}
+.brand span{color:var(--ink-3);font-family:var(--mono);font-weight:500}
+.cover{flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.cover-text{font-size:13px;color:var(--ink-2)}
+.cover-text b{color:var(--ink);font-size:15px}
+.cover-bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:1px}
+.cover-bar button{border:0;padding:0;min-width:3px;background:var(--c);cursor:pointer}
+.cover-bar button.un{background:repeating-linear-gradient(135deg,var(--line) 0 4px,var(--panel-2) 4px 8px)}
+.top-actions{display:flex;gap:8px}
+.databar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:13px;color:var(--ink-2);
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.databar b{color:var(--ink)}
+.databar label{display:inline-flex;align-items:center;gap:6px}
+.databar .hint{margin-left:auto;color:var(--ink-3)}
+
+/* panes */
+.grid{--exw:350px;flex:1;min-height:0;display:grid;gap:10px;grid-template-columns:min(var(--exw),70%) minmax(0,1fr) minmax(250px,330px)}
+#paneEx{position:relative}
+#exResize{position:absolute;top:0;right:0;bottom:0;width:7px;cursor:col-resize;touch-action:none;z-index:2}
+#exResize::after{content:"";position:absolute;top:50%;right:2px;width:3px;height:36px;margin-top:-18px;border-radius:2px;background:var(--line)}
+#exResize:hover::after,#exResize.on::after{background:var(--accent);height:auto;top:6px;bottom:6px;margin-top:0}
+.pane{background:var(--panel);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.pane-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.pane-head .grow{flex:1;min-width:0}
+.pane-body{flex:1;min-height:0;overflow:auto}
+.pane-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--line);font-size:13px;color:var(--ink-2)}
+.empty{padding:28px 16px;color:var(--ink-3);text-align:center}
+
+/* extractor cards */
+#exList{display:flex;flex-direction:column;gap:8px;padding:8px}
+.ex{border:1px solid var(--line);border-left:4px solid var(--c);border-radius:6px;background:var(--panel);padding:8px 9px;display:flex;flex-direction:column;gap:6px;cursor:pointer}
+.ex.sel{background:var(--panel-2);border-color:var(--c);box-shadow:0 0 0 1px var(--c)}
+.ex.off .ex-re,.ex.off .ex-out,.ex.off .ex-stats{opacity:.45}
+.ex-head{display:flex;align-items:center;gap:4px}
+.ex-name{flex:1;min-width:0;border:1px solid transparent;background:transparent;border-radius:4px;padding:1px 4px;font-weight:600}
+.ex-name:hover,.ex-name:focus{border-color:var(--line);background:var(--panel)}
+.ex-head .btn{padding:1px 7px;font-size:12px}
+.ex-head label{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:var(--ink-2);cursor:pointer}
+.ex-re{display:flex;align-items:flex-start;gap:4px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:5px 7px;font-family:var(--mono);font-size:13px}
+.ex-re.bad{border-color:var(--bad);background:var(--bad-soft)}
+.ex-re .slash{color:var(--ink-3);user-select:none;line-height:1.5}
+.ex-src{flex:1;min-width:0;border:0;background:transparent;resize:none;padding:0;outline:0;font-family:var(--mono);line-height:1.5;overflow:hidden;word-break:break-all}
+.flags{display:inline-flex;gap:1px}
+.flags button{border:0;background:transparent;font-family:var(--mono);font-size:13px;padding:0 3px;border-radius:3px;cursor:pointer;color:var(--ink-3);opacity:.6;line-height:1.5}
+.flags button[aria-pressed="true"]{color:var(--c);opacity:1;font-weight:600;background:color-mix(in srgb,var(--c) 15%,transparent)}
+.ex-out{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px}
+.ex-rep{display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:13px}
+.ex-rep .slash{color:var(--ink-3);user-select:none}
+.ex-rep .box{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:3px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px}
+.ex-rep .box:focus-within{border-color:var(--c)}
+.ex-rep input{flex:1;min-width:0;width:0;border:0;background:transparent;outline:0;padding:0;font-family:var(--mono)}
+.ex-rep .btn,.ex-out .btn{padding:1px 6px;font-size:12px}
+.ex.off .ex-rep{opacity:.45}
+.flags.tf{margin-left:auto;gap:3px}
+.flags.tf button{font-size:12px;padding:1px 6px;border:1px solid var(--line);opacity:1}
+.flags.tf button[aria-pressed="true"]{border-color:var(--c)}
+.agg .t{font-family:var(--sans);font-size:11px;font-weight:600;color:var(--c);margin-right:8px}
+.ex-out select{flex:0 1 auto;max-width:100%}
+.ex-tpl{flex:1 1 8ch;font-family:var(--mono);font-size:13px}
+.ex-stats{font-size:12px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px}
+.ex-stats b{color:var(--ink)}
+.ex-stats .err{color:var(--bad)}
+.meter{height:3px;border-radius:2px;background:var(--line-2);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--c)}
+.ex.un{--c:var(--ink-3);border-left-style:dashed;flex-direction:row;align-items:center;justify-content:space-between}
+.ex.un small{color:var(--ink-2)}
+
+/* lines */
+#lines{font-family:var(--mono);font-size:12.5px;line-height:1.55}
+.ln{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;padding:1px 10px 1px 6px;border-left:3px solid var(--c,transparent);border-bottom:1px solid var(--line-2)}
+.ln:hover{background:var(--panel-2)}
+.ln .no{color:var(--ink-3);text-align:right;min-width:5ch;user-select:none;font-variant-numeric:tabular-nums}
+.ln .tx{white-space:pre-wrap;overflow-wrap:anywhere}
+.ln .more{color:var(--ink-3)}
+.ln .vals{display:flex;flex-wrap:wrap;gap:3px;justify-content:flex-end;align-content:flex-start;max-width:26ch}
+.ln .vals b{font-weight:500;font-size:11.5px;border:1px solid color-mix(in srgb,var(--c) 55%,transparent);color:var(--ink);border-radius:4px;padding:0 5px;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lines.nowrap .ln{grid-template-columns:auto max-content auto;width:max-content;min-width:100%}
+#lines.nowrap .tx{white-space:pre}
+#lines.novals .vals{display:none}
+mark{color:inherit;border-radius:2px;background:color-mix(in srgb,var(--c) 16%,transparent);box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--c) 50%,transparent)}
+mark.g{background:color-mix(in srgb,var(--c) 38%,transparent);box-shadow:inset 0 -2px 0 var(--c)}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:1px 4px 1px 10px;font-size:12px;background:var(--accent-soft);max-width:100%}
+.chip code{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:32ch}
+.chip button{border:0;background:transparent;cursor:pointer;font-size:14px;line-height:1;padding:2px 5px;border-radius:99px}
+#search{flex:1 1 140px;font-family:var(--mono);font-size:13px}
+#search.bad{border-color:var(--bad)}
+#pageNo{width:6ch;text-align:right}
+#selPop{position:fixed;z-index:20;box-shadow:0 4px 14px rgb(0 0 0 / .25)}
+
+/* aggregates */
+.agg{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 10px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line-2);background:transparent;
+  padding:3px 10px;cursor:pointer;text-align:left;position:relative;font-size:12.5px}
+.agg:hover{background:var(--panel-2)}
+.agg.on{background:var(--accent-soft)}
+.agg .bar{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--c) 14%,transparent);border-right:2px solid color-mix(in srgb,var(--c) 60%,transparent);pointer-events:none}
+.agg .v{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;position:relative}
+.agg .v.e{color:var(--ink-3);font-style:italic}
+.agg .n{font-variant-numeric:tabular-nums;font-weight:600;position:relative}
+.agg .p{font-variant-numeric:tabular-nums;color:var(--ink-3);min-width:6ch;text-align:right;position:relative}
+#aggQuery{flex:1 1 100px;font-size:13px}
+
+/* dialogs */
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:0;width:min(860px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+dialog::backdrop{background:rgb(10 14 20 / .55)}
+.dlg{display:flex;flex-direction:column;gap:12px;padding:16px;max-height:calc(100vh - 50px)}
+.dlg h2{margin:0;font-size:16px}
+.dlg-head{display:flex;align-items:center;gap:10px}
+.dlg-head .grow{flex:1}
+.dlg p{margin:0;color:var(--ink-2)}
+.code{font-family:var(--mono);font-size:12.5px;line-height:1.5;width:100%;min-height:340px;flex:1;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:10px;resize:vertical;white-space:pre;overflow:auto;tab-size:2}
+#pasteBox{min-height:200px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:7px 14px;border-radius:6px;font-size:13px;z-index:50;box-shadow:0 4px 14px rgb(0 0 0 / .3)}
+body.dragging::after{content:"Drop to load this file";position:fixed;inset:10px;border:2px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--bg) 85%,transparent);display:grid;place-items:center;font-size:20px;font-weight:600;z-index:40;pointer-events:none}
+
+@media (max-width:1150px){
+  .grid{grid-template-columns:min(var(--exw),70%) minmax(0,1fr);grid-template-rows:minmax(0,3fr) minmax(0,2fr)}
+  #paneEx{grid-row:1 / span 2}
+}
+@media (max-width:760px){
+  html,body{height:auto}
+  .grid{display:flex;flex-direction:column}
+  .pane{max-height:75vh}
+  #paneEx{max-height:none}
+  #exResize{display:none}
+  .databar .hint{display:none}
+  .ln .vals{display:none}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1 class="brand"><span>/</span>Regex Extractor Bench<span>/g</span></h1>
+  <div class="cover">
+    <div class="cover-text" id="coverText"></div>
+    <div class="cover-bar" id="coverBar"></div>
+  </div>
+  <div class="top-actions">
+    <button class="btn" id="btnLoad">Load data…</button>
+    <button class="btn" id="btnClear" title="Remove the loaded data. Extractors are kept.">Clear data</button>
+    <button class="btn primary" id="btnExport">Export code</button>
+  </div>
+</header>
+
+<div class="databar">
+  <span><b id="srcName"></b> <span class="pill" id="samplePill" hidden>Sample data</span></span>
+  <span id="srcStats" class="num"></span>
+  <label>Format
+    <select class="field" id="fmt">
+      <option value="auto">Auto</option><option value="lines">Plain lines</option><option value="csv">CSV</option><option value="ndjson">NDJSON</option>
+    </select>
+  </label>
+  <label id="delimWrap">Delimiter
+    <select class="field" id="delim"><option value=",">,</option><option value="&#9;">tab</option><option value=";">;</option><option value="|">|</option></select>
+  </label>
+  <label id="hdrWrap"><input type="checkbox" id="hdr"> First row is a header</label>
+  <label>Match against <select class="field" id="target"></select></label>
+  <span class="hint">Paste (Ctrl+V) or drop a file anywhere to replace the data</span>
+</div>
+
+<main class="grid">
+  <section class="pane" id="paneEx">
+    <div class="pane-head">
+      <span class="label grow">Extractors</span>
+      <button class="btn small" id="btnAdd">+ Add extractor</button>
+    </div>
+    <div class="pane-body"><div id="exList"></div></div>
+    <div id="exResize" role="separator" aria-orientation="vertical" aria-label="Resize extractor column" title="Drag to resize. Double-click to reset."></div>
+  </section>
+
+  <section class="pane" id="paneLines">
+    <div class="pane-head">
+      <div class="seg" id="filterSeg" role="group" aria-label="Which lines to show">
+        <button data-f="all">All</button>
+        <button data-f="unmatched" title="Lines no enabled extractor matches yet">Unmatched</button>
+        <button data-f="matched" title="Lines at least one enabled extractor matches">Matched</button>
+        <button data-f="selected" id="segSel" title="Lines the selected extractor matches">Selected</button>
+        <button data-f="overlap" title="Lines matched by two or more extractors">Overlap</button>
+      </div>
+      <input class="field" id="search" placeholder="Filter lines: text or /regex/i" spellcheck="false" autocomplete="off">
+      <span id="chipSlot"></span>
+    </div>
+    <div class="pane-body" id="linesScroll"><div id="lines"></div></div>
+    <div class="pane-foot">
+      <span id="viewCount" class="num grow" style="flex:1"></span>
+      <label><input type="checkbox" id="wrap"> Wrap</label>
+      <label><input type="checkbox" id="showVals"> Values</label>
+      <select class="field" id="pageSize" aria-label="Lines per page"><option>100</option><option>250</option><option>1000</option></select>
+      <button class="btn small" id="prev">‹ Prev</button>
+      <span class="num"><input class="field num" id="pageNo" inputmode="numeric" aria-label="Page"> / <span id="pageCount"></span></span>
+      <button class="btn small" id="next">Next ›</button>
+    </div>
+  </section>
+
+  <section class="pane" id="paneAgg">
+    <div class="pane-head">
+      <span class="label grow" id="aggTitle">Values</span>
+      <button class="btn small" id="aggCopy" title="Copy value and count as tab-separated rows">Copy TSV</button>
+    </div>
+    <div class="pane-head">
+      <input class="field" id="aggQuery" placeholder="Filter values" spellcheck="false" autocomplete="off">
+      <div class="seg" id="aggSort" role="group" aria-label="Sort values">
+        <button data-s="count">Count</button><button data-s="value">A–Z</button>
+      </div>
+      <div class="seg" id="maskSeg" role="group" aria-label="How aggressively to mask unmatched lines" hidden>
+        <button data-m="digits" title="Digit runs become 0">0-9</button><button data-m="words" title="Digit runs become 0 and letter runs become a">0-9 a-z</button>
+      </div>
+    </div>
+    <div class="pane-body" id="aggBody"></div>
+    <div class="pane-foot" id="aggFoot"></div>
+  </section>
+</main>
+
+<button class="btn primary small" id="selPop" hidden>+ Extractor from selection</button>
+<div id="toast" hidden></div>
+
+<dialog id="dlgLoad">
+  <div class="dlg">
+    <div class="dlg-head"><h2 class="grow">Load data</h2><button class="btn ghost" data-close>Close</button></div>
+    <p>Paste text below, or pick a file. Everything stays in this browser tab. CSV, NDJSON and plain lines are detected automatically.</p>
+    <textarea class="code" id="pasteBox" placeholder="Paste lines here…" spellcheck="false"></textarea>
+    <div class="row">
+      <input type="file" id="fileIn" accept=".csv,.tsv,.txt,.log,.json,.ndjson,.jsonl,text/*">
+      <span style="flex:1"></span>
+      <button class="btn" id="btnSample">Use sample data</button>
+      <button class="btn primary" id="btnUsePaste">Load pasted text</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgExport">
+  <div class="dlg">
+    <div class="dlg-head"><h2 class="grow">Export extractors</h2><button class="btn ghost" data-close>Close</button></div>
+    <div class="row">
+      <div class="seg" id="exportSeg" role="group" aria-label="Export format">
+        <button data-k="literals">Regex literals</button>
+        <button data-k="functions">One function each</button>
+        <button data-k="combined">Single extract()</button>
+        <button data-k="json">JSON (save / load)</button>
+      </div>
+      <label id="esmWrap"><input type="checkbox" id="esm"> ES module exports</label>
+    </div>
+    <textarea class="code" id="exportCode" spellcheck="false" readonly></textarea>
+    <div class="row">
+      <span id="exportNote" style="flex:1;color:var(--ink-2);font-size:13px"></span>
+      <button class="btn" id="btnImport" hidden>Load extractors from this JSON</button>
+      <button class="btn primary" id="btnCopyCode">Copy</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function(){
+'use strict';
+var $ = function(s){ return document.querySelector(s); };
+var esc = function(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+var fmtN = function(n){ return n.toLocaleString('en-US'); };
+var pct = function(a,b){ return b ? (a/b*100).toFixed(1)+'%' : '0%'; };
+var NCOL = 8, UN = '__un', ALL = '__all';
+
+/* ---------- functions shared with the worker (must stay self-contained) ---------- */
+function parseTemplate(t){
+  var parts=[], re=/\$(\$|&|\d{1,2}|<[^>]+>)/g, last=0, m;
+  while((m=re.exec(t))){
+    if(m.index>last) parts.push(t.slice(last,m.index));
+    var k=m[1];
+    if(k==='$') parts.push('$'); else if(k==='&') parts.push({n:0});
+    else if(k.charAt(0)==='<') parts.push({name:k.slice(1,-1)}); else parts.push({n:+k});
+    last=re.lastIndex;
+  }
+  if(last<t.length) parts.push(t.slice(last));
+  return parts;
+}
+function makeGetter(spec){
+  var base=baseGetter(spec), cs=spec.caseTf, strip=spec.strip;
+  var reps=(spec.replaces||[]).filter(function(p){ return p.find; }).map(function(p){ return [new RegExp(p.find,p.flags),p.to]; });
+  if(!cs&&!strip&&!reps.length) return base;
+  var P=/[\p{P}\p{S}]/gu;
+  return function(m){
+    var v=String(base(m));
+    for(var i=0;i<reps.length;i++) v=v.replace(reps[i][0],reps[i][1]);
+    if(strip) v=v.replace(P,'');
+    return cs==='lower'?v.toLowerCase():cs==='upper'?v.toUpperCase():v;
+  };
+}
+function baseGetter(spec){
+  if(spec.mode==='group'){
+    var g=String(spec.group), isNum=/^\d+$/.test(g), k=isNum?+g:g;
+    return isNum ? function(m){ var v=m[k]; return v==null?'':v; }
+                 : function(m){ var v=m.groups?m.groups[k]:undefined; return v==null?'':v; };
+  }
+  if(spec.mode==='template'){
+    var parts=parseTemplate(spec.template||'');
+    return function(m){
+      var o='';
+      for(var j=0;j<parts.length;j++){
+        var p=parts[j], v;
+        if(typeof p==='string'){ o+=p; continue; }
+        v = p.name!=null ? (m.groups?m.groups[p.name]:undefined) : m[p.n];
+        if(v!=null) o+=v;
+      }
+      return o;
+    };
+  }
+  return function(m){ return m[0]; };
+}
+function computeExtractor(records, spec){
+  var t0=Date.now(), n=records.length, re=new RegExp(spec.source, spec.flags), global=re.global;
+  var hit=new Uint8Array(n), map=new Map(), matchCount=0, lineCount=0, get=makeGetter(spec), m, v, c, s;
+  for(var i=0;i<n;i++){
+    s=records[i]; re.lastIndex=0;
+    if(global){
+      c=0;
+      while((m=re.exec(s))){
+        if(m[0]==='') re.lastIndex++;
+        c++; v=get(m); map.set(v,(map.get(v)||0)+1);
+        if(c>=5000) break;
+      }
+      if(c){ hit[i]=c>255?255:c; lineCount++; matchCount+=c; }
+    } else {
+      m=re.exec(s);
+      if(m){ hit[i]=1; lineCount++; matchCount++; v=get(m); map.set(v,(map.get(v)||0)+1); }
+    }
+  }
+  var values=Array.from(map.keys()), counts=new Int32Array(values.length);
+  for(var j=0;j<values.length;j++) counts[j]=map.get(values[j]);
+  return {hit:hit, values:values, counts:counts, matchCount:matchCount, lineCount:lineCount, ms:Date.now()-t0};
+}
+
+/* ---------- state ---------- */
+var state = {
+  rawText:'', sourceName:'', isSample:false,
+  format:'auto', detected:'lines', delim:',', header:false, target:'',
+  columns:[], records:[], nums:[], skipped:0,
+  extractors:[], selected:UN,
+  filter:'all', valueFilter:null, shapeFilter:null, search:'', page:0, pageSize:100, wrap:true, showVals:true,
+  aggSort:'count', aggQuery:'', aggLimit:300, mask:'digits', exportKind:'functions', esm:false
+};
+var rt = {};            // runtime per extractor id: {re, reD, get, error, groupCount, groupNames, result, pending, job}
+var cov = {n:0, count:new Uint8Array(0), first:new Int8Array(0), firstCounts:[], unmatched:0, version:0};
+var viewCache=null, aggRows=[], shapeCache=null, idSeq=0;
+
+function store(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+function load(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }
+var saveTimer=null;
+function save(){
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(function(){
+    store('reb:v1',{extractors:state.extractors.map(plain), pageSize:state.pageSize, wrap:state.wrap, showVals:state.showVals, exportKind:state.exportKind, esm:state.esm});
+  },400);
+}
+function plain(ex){ return {name:ex.name, source:ex.source, flags:ex.flags, mode:ex.mode, group:ex.group, template:ex.template, caseTf:ex.caseTf, strip:ex.strip, replaces:ex.replaces, enabled:ex.enabled}; }
+
+/* ---------- sample ---------- */
+function sampleCsv(){
+  var seed=20261201;
+  var rnd=function(){ seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; };
+  var pick=function(a){ return a[Math.floor(rnd()*a.length)]; };
+  var int=function(a,b){ return a+Math.floor(rnd()*(b-a+1)); };
+  var hex=function(){ return Math.floor(rnd()*0xffffffff).toString(16).padStart(8,'0'); };
+  var hosts=['api-gw-1','api-gw-2','api-gw-3','worker-7','worker-9','billing-2'];
+  var routes=['/api/v2/orders','/api/v2/users','/api/v2/cart/items','/healthz','/api/v2/invoices'];
+  var out=['timestamp,host,level,message'], t=Date.UTC(2026,10,30,14,0,0);
+  for(var i=0;i<800;i++){
+    t+=int(200,9000);
+    var ts=new Date(t).toISOString().replace(/\.\d+Z/,'Z'), r=rnd(), lvl='INFO', msg;
+    if(r<.34){
+      var rtn=pick(routes), id=(rtn==='/healthz'||rnd()<.3)?'':'/'+int(1000,99999), st=pick([200,200,200,200,201,204,304,400,404,500]);
+      lvl=st>=500?'ERROR':st>=400?'WARN':'INFO';
+      msg=pick(['GET','GET','GET','POST','PUT','DELETE'])+' '+rtn+id+' '+st+' in '+int(3,2400)+'ms (req='+hex()+')';
+    } else if(r<.46){ lvl='ERROR'; msg='upstream timeout after '+pick([5000,15000,30000])+'ms calling '+pick(['inventory-svc','pricing-svc','ledger-svc'])+' (order_id=ORD-'+int(40000,40060)+')'; }
+    else if(r<.58){ lvl='WARN'; msg='payment declined code='+pick(['card_expired','insufficient_funds','do_not_honor','cvc_mismatch'])+' order_id=ORD-'+int(40000,40060)+' user=u_'+int(1000,9999); }
+    else if(r<.70){ lvl='DEBUG'; msg='cache miss key=sku:'+pick(['AB','KT','ZX'])+'-'+int(1000,1999)+' region='+pick(['us-east-1','eu-west-1','ap-south-1']); }
+    else if(r<.78){ lvl='WARN'; msg='retry '+int(1,4)+'/5 for job '+pick(['export-nightly','reindex-catalog','send-digest']); }
+    else if(r<.86){ lvl='WARN'; msg='disk usage '+int(71,97)+'% on '+pick(['/var/lib/data','/var/log','/tmp']); }
+    else if(r<.95){ msg='user u_'+int(1000,9999)+' logged in from 10.'+int(0,9)+'.'+int(0,255)+'.'+int(1,254); }
+    else { lvl='ERROR'; msg='"connection reset by peer, fd='+int(3,90)+'"'; }
+    out.push(ts+','+pick(hosts)+','+lvl+','+msg);
+  }
+  return out.join('\n');
+}
+var SAMPLE_EXTRACTORS = [
+  {name:'route', source:String.raw`\b(GET|POST|PUT|DELETE) (/[a-z0-9/]+?)(?:/\d+)? \d{3}\b`, flags:'', mode:'template', group:'1', template:'$1 $2', enabled:true},
+  {name:'order_id', source:String.raw`\bORD-\d+`, flags:'', mode:'match', group:'1', template:'$1', enabled:true},
+  {name:'latency_ms', source:String.raw`\bin (\d+)ms\b`, flags:'', mode:'group', group:'1', template:'$1', enabled:true}
+];
+
+/* ---------- data parsing ---------- */
+function detectFormat(text){
+  var lines=text.slice(0,40000).split(/\r\n|\n|\r/).filter(function(l){ return l.trim(); }).slice(0,25);
+  if(!lines.length) return {fmt:'lines'};
+  var json=lines.every(function(l){ if(l.trim().charAt(0)!=='{') return false; try{ JSON.parse(l); return true; }catch(e){ return false; } });
+  if(json) return {fmt:'ndjson'};
+  var best=null;
+  [',','\t',';','|'].forEach(function(d){
+    var counts=lines.map(function(l){ return l.split(d).length-1; });
+    var first=counts[0]; if(first<1) return;
+    var same=counts.filter(function(c){ return c>=first; }).length;
+    if(same>=lines.length*0.8 && (!best||first>best.n)) best={d:d,n:first};
+  });
+  if(best && lines.length>1) return {fmt:'csv', delim:best.d, header:!/\d/.test(lines[0])};
+  return {fmt:'lines'};
+}
+function splitCsvRow(row,d){
+  var out=[], i=0, n=row.length;
+  for(;;){
+    if(row.charAt(i)==='"'){
+      var j=i+1, s='';
+      for(;;){
+        var q=row.indexOf('"',j);
+        if(q<0){ s+=row.slice(j); j=n; break; }
+        if(row.charAt(q+1)==='"'){ s+=row.slice(j,q+1); j=q+2; } else { s+=row.slice(j,q); j=q+1; break; }
+      }
+      out.push(s);
+      var nx=row.indexOf(d,j); if(nx<0) break; i=nx+1;
+    } else {
+      var nx2=row.indexOf(d,i);
+      if(nx2<0){ out.push(row.slice(i)); break; }
+      out.push(row.slice(i,nx2)); i=nx2+1;
+    }
+  }
+  return out;
+}
+function oddQuotes(s){ var c=0,i=-1; while((i=s.indexOf('"',i+1))>=0) c++; return c%2===1; }
+function getPath(o,path){ var ks=path.split('.'); for(var i=0;i<ks.length&&o!=null;i++) o=o[ks[i]]; return o; }
+
+function parseData(){
+  var text=state.rawText, fmt=state.format;
+  if(fmt==='auto') fmt=state.detected;
+  var lines=text.split(/\r\n|\n|\r/), recs=[], nums=[], cols=[], skipped=0, i, l;
+  if(fmt==='csv'){
+    var d=state.delim, rows=[], rowNums=[];
+    for(i=0;i<lines.length;i++){
+      l=lines[i]; var start=i+1;
+      if(l.indexOf('"')>=0 && oddQuotes(l)){
+        while(i+1<lines.length){ i++; l+='\n'+lines[i]; if(oddQuotes(lines[i])) break; }
+      }
+      if(l==='') continue;
+      rows.push(l); rowNums.push(start);
+    }
+    var firstFields=rows.length?splitCsvRow(rows[0],d):[];
+    cols=firstFields.map(function(f,ix){ return state.header&&f ? f : 'Column '+(ix+1); });
+    var from=state.header?1:0, tix=state.target===''?-1:+state.target;
+    for(i=from;i<rows.length;i++){
+      if(tix<0){ recs.push(rows[i]); nums.push(rowNums[i]); }
+      else { var f=splitCsvRow(rows[i],d)[tix]; if(f==null){ skipped++; continue; } recs.push(f); nums.push(rowNums[i]); }
+    }
+    cols=cols.map(function(c,ix){ return {value:String(ix), label:c}; });
+  } else if(fmt==='ndjson'){
+    var keys=new Map(), seen=0;
+    for(i=0;i<lines.length;i++){
+      l=lines[i]; if(!l.trim()) continue;
+      var obj=null; try{ obj=JSON.parse(l); }catch(e){}
+      if(obj && typeof obj==='object' && seen<200){
+        seen++;
+        Object.keys(obj).forEach(function(k){
+          keys.set(k,1);
+          var v=obj[k];
+          if(v && typeof v==='object' && !Array.isArray(v)) Object.keys(v).forEach(function(k2){ keys.set(k+'.'+k2,1); });
+        });
+      }
+      if(state.target===''){ recs.push(l); nums.push(i+1); }
+      else {
+        var val=obj==null?undefined:getPath(obj,state.target);
+        if(val==null){ skipped++; continue; }
+        recs.push(typeof val==='string'?val:JSON.stringify(val)); nums.push(i+1);
+      }
+    }
+    cols=Array.from(keys.keys()).map(function(k){ return {value:k, label:k}; });
+  } else {
+    for(i=0;i<lines.length;i++){ if(lines[i]==='') continue; recs.push(lines[i]); nums.push(i+1); }
+  }
+  state.records=recs; state.nums=nums; state.columns=cols; state.skipped=skipped; state.activeFormat=fmt;
+}
+
+function loadData(text, name, isSample){
+  state.rawText=text; state.sourceName=name; state.isSample=!!isSample;
+  var det=detectFormat(text);
+  state.format='auto'; state.detected=det.fmt; state.delim=det.delim||','; state.header=!!det.header; state.target='';
+  dataChanged();
+  if(!isSample) toast('Loaded '+fmtN(state.records.length)+' records from '+name);
+}
+function dataChanged(){
+  parseData();
+  state.page=0; state.valueFilter=null; state.shapeFilter=null;
+  Object.keys(rt).forEach(function(k){ rt[k].result=null; });
+  renderDatabar();
+  engineReset();
+  state.extractors.forEach(schedule);
+  refresh();
+}
+
+/* ---------- engine: one job at a time in a worker, with a watchdog ---------- */
+var engine={worker:null, busy:null, queue:[], timer:null, seq:0, noWorker:false};
+var workerSrc=[parseTemplate,baseGetter,makeGetter,computeExtractor].map(String).join('\n')+
+  '\nvar R=[];onmessage=function(e){var d=e.data;if(d.type==="data"){R=d.records;return;}'+
+  'try{var r=computeExtractor(R,d.spec);r.type="result";r.jobId=d.jobId;postMessage(r,[r.hit.buffer,r.counts.buffer]);}'+
+  'catch(err){postMessage({type:"error",jobId:d.jobId,message:String(err&&err.message||err)});}};';
+function spawnWorker(){
+  engine.worker=null;
+  if(engine.noWorker) return;
+  try{
+    var w=new Worker(URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'})));
+    w.onmessage=function(e){ finishJob(e.data); };
+    w.onerror=function(){ engine.noWorker=true; engine.worker=null; var j=engine.busy; clearTimeout(engine.timer); engine.busy=null; if(j) engine.queue.unshift(j); pump(); };
+    w.postMessage({type:'data',records:state.records});
+    engine.worker=w;
+  }catch(e){ engine.noWorker=true; }
+}
+function engineReset(){
+  if(engine.worker) engine.worker.terminate();
+  clearTimeout(engine.timer); engine.busy=null; engine.queue=[];
+  spawnWorker();
+}
+function specOf(ex){ return {source:ex.source, flags:ex.flags, mode:ex.mode, group:ex.group, template:ex.template, caseTf:ex.caseTf, strip:ex.strip, replaces:ex.replaces.map(function(p){ return {find:p.find,flags:p.flags,to:p.to}; })}; }
+function compile(ex){
+  var r=rt[ex.id]||(rt[ex.id]={groupCount:0,groupNames:[]});
+  r.error=null;
+  if(!ex.source){ r.re=r.reD=null; r.result=null; r.groupCount=0; r.groupNames=[]; return false; }
+  var re;
+  try{ re=new RegExp(ex.source, ex.flags); }
+  catch(e){ r.error=String(e.message).replace(/^Invalid regular expression: \/[\s\S]*\/[a-z]*: /,''); return false; }
+  for(var i=0;i<ex.replaces.length;i++){
+    try{ new RegExp(ex.replaces[i].find, ex.replaces[i].flags); }
+    catch(e2){ r.error='Replace '+(i+1)+': '+String(e2.message).replace(/^Invalid regular expression: \/[\s\S]*\/[a-z]*: /,''); return false; }
+  }
+  r.re=re;
+  try{ r.reD=new RegExp(ex.source, ex.flags+'d'); }catch(e){ r.reD=new RegExp(ex.source, ex.flags); }
+  try{ r.groupCount=new RegExp(ex.source+'|', ex.flags.replace(/[gy]/g,'')).exec('').length-1; }catch(e){ r.groupCount=0; }
+  r.groupNames=Array.from(ex.source.matchAll(/\(\?<([A-Za-z_$][\w$]*)>/g), function(m){ return m[1]; });
+  r.get=makeGetter(specOf(ex));
+  r.mode=ex.mode; r.group=ex.group;
+  return true;
+}
+function schedule(ex){
+  var ok=compile(ex), r=rt[ex.id];
+  engine.queue=engine.queue.filter(function(j){ return j.exId!==ex.id; });
+  if(!ok){ r.pending=false; r.job=0; refresh(); return; }
+  var job={exId:ex.id, jobId:++engine.seq, spec:specOf(ex)};
+  r.pending=true; r.job=job.jobId;
+  engine.queue.push(job); pump(); refresh();
+}
+function pump(){
+  if(engine.busy||!engine.queue.length) return;
+  var job=engine.queue.shift(); engine.busy=job;
+  if(engine.worker){
+    engine.worker.postMessage({type:'job',jobId:job.jobId,spec:job.spec});
+    engine.timer=setTimeout(function(){
+      engine.worker.terminate();
+      var r=rt[job.exId];
+      if(r&&r.job===job.jobId){ r.pending=false; r.result=null; r.error='Stopped after 5 s. This pattern backtracks too much on your data.'; }
+      engine.busy=null; spawnWorker(); refresh(); pump();
+    },5000);
+  } else {
+    setTimeout(function(){
+      var res;
+      try{ res=computeExtractor(state.records,job.spec); res.type='result'; }catch(e){ res={type:'error',message:String(e.message||e)}; }
+      res.jobId=job.jobId; finishJob(res);
+    },0);
+  }
+}
+function finishJob(d){
+  var job=engine.busy; if(!job||d.jobId!==job.jobId) return;
+  clearTimeout(engine.timer); engine.busy=null;
+  var r=rt[job.exId];
+  if(r&&r.job===job.jobId){
+    r.pending=false;
+    if(d.type==='result') r.result=d; else { r.result=null; r.error=d.message; }
+    refresh();
+  }
+  pump();
+}
+
+/* ---------- coverage + views ---------- */
+function resultOf(ex){ var r=rt[ex.id]; return r&&r.result&&r.result.hit.length===state.records.length ? r.result : null; }
+function selEx(){ for(var i=0;i<state.extractors.length;i++) if(state.extractors[i].id===state.selected) return state.extractors[i]; return null; }
+function recomputeCoverage(){
+  var n=state.records.length, count=new Uint8Array(n), first=new Int8Array(n).fill(-1), fc=[], covered=0;
+  state.extractors.forEach(function(ex,k){
+    fc[k]=0; var res=ex.enabled&&resultOf(ex); if(!res) return;
+    var hit=res.hit, c=0;
+    for(var i=0;i<n;i++) if(hit[i]){ if(first[i]<0){ first[i]=k; c++; } if(count[i]<255) count[i]++; }
+    fc[k]=c; covered+=c;
+  });
+  cov={n:n,count:count,first:first,firstCounts:fc,unmatched:n-covered,version:cov.version+1};
+}
+function lineMatches(ex, r, text){
+  var re=r.reD, out=[], m, c=0, isGroup=r.mode==='group', g=String(r.group), isNum=/^\d+$/.test(g);
+  re.lastIndex=0;
+  while((m=re.exec(text))){
+    var gs=-1, ge=-1;
+    if(isGroup&&m.indices){ var ix=isNum?m.indices[+g]:(m.indices.groups&&m.indices.groups[g]); if(ix){ gs=ix[0]; ge=ix[1]; } }
+    out.push({s:m.index, e:m.index+m[0].length, gs:gs, ge:ge, val:r.get(m), grp:isGroup});
+    if(!re.global) break;
+    if(m[0]==='') re.lastIndex++;
+    if(++c>=300) break;
+  }
+  return out;
+}
+function mask(s){
+  if(s.length>140) s=s.slice(0,140)+'…';
+  s=s.replace(/\b[0-9a-fA-F]{8,}\b/g,'‹hex›').replace(/\d+/g,'0');
+  if(state.mask==='words') s=s.replace(/[A-Za-z_]+/g,'a');
+  return s;
+}
+var searchBad=false;
+function getView(){
+  if(viewCache) return viewCache;
+  var recs=state.records, n=recs.length, out=[], f=state.filter, sel=selEx(), selR=sel&&rt[sel.id], selRes=sel&&resultOf(sel);
+  var count=cov.count, test=null, q=state.search.trim();
+  searchBad=false;
+  if(q){
+    var mm=/^\/(.+)\/([a-z]*)$/.exec(q);
+    if(mm){ try{ var sre=new RegExp(mm[1], mm[2].replace(/[gy]/g,'')); test=function(s){ return sre.test(s); }; }catch(e){ searchBad=true; } }
+    else { var lq=q.toLowerCase(); test=function(s){ return s.toLowerCase().indexOf(lq)>=0; }; }
+  }
+  var vf=state.valueFilter, sf=state.shapeFilter;
+  var vEx=vf!=null?exById(state.valueEx):null, vR=vEx&&rt[vEx.id], vRes=vEx&&resultOf(vEx);
+  if(count.length!==n){ viewCache=out; return out; }
+  for(var i=0;i<n;i++){
+    var c=count[i];
+    if(f==='matched'&&!c) continue;
+    if(f==='unmatched'&&c) continue;
+    if(f==='overlap'&&c<2) continue;
+    if(f==='selected'){ if(state.selected===UN){ if(c) continue; } else if(state.selected===ALL){ if(!c) continue; } else if(!selRes||!selRes.hit[i]) continue; }
+    if(vf!=null){
+      if(!vRes||!vRes.hit[i]) continue;
+      var ms=lineMatches(vEx,vR,recs[i]), okv=false;
+      for(var j=0;j<ms.length;j++) if(ms[j].val===vf){ okv=true; break; }
+      if(!okv) continue;
+    }
+    if(sf!=null&&(c||mask(recs[i])!==sf)) continue;
+    if(test&&!test(recs[i])) continue;
+    out.push(i);
+  }
+  viewCache=out; return out;
+}
+
+/* ---------- rendering ---------- */
+var raf=0;
+function refresh(){ if(raf) return; raf=requestAnimationFrame(function(){ raf=0; recomputeCoverage(); viewCache=null; renderHeader(); state.extractors.forEach(updateCard); updateUnCard(); renderLines(); renderAggs(); save(); }); }
+
+function renderHeader(){
+  var n=cov.n, un=cov.unmatched, pending=state.extractors.some(function(ex){ return rt[ex.id]&&rt[ex.id].pending; });
+  $('#coverText').innerHTML = n ? '<b class="num">'+pct(n-un,n)+'</b> of '+fmtN(n)+' lines matched · <span class="num">'+fmtN(un)+'</span> still unmatched'+(pending?' · matching…':'')
+                                : 'No data loaded yet.';
+  var h='';
+  state.extractors.forEach(function(ex,k){
+    var c=cov.firstCounts[k]||0; if(!c) return;
+    h+='<button style="flex:'+c+' 0 0;--c:var(--x'+ex.color+')" data-id="'+ex.id+'" title="'+esc(ex.name)+': first match on '+fmtN(c)+' lines"></button>';
+  });
+  if(un) h+='<button class="un" style="flex:'+un+' 0 0" data-id="'+UN+'" title="Unmatched: '+fmtN(un)+' lines"></button>';
+  $('#coverBar').innerHTML=h;
+}
+function renderDatabar(){
+  $('#srcName').textContent=state.sourceName||'No data';
+  $('#samplePill').hidden=!state.isSample;
+  var fmt=state.activeFormat;
+  $('#srcStats').textContent=fmtN(state.records.length)+(fmt==='csv'?' rows':' lines')+(state.skipped?' · '+fmtN(state.skipped)+' skipped (no such field)':'');
+  var names={lines:'plain lines',csv:'CSV',ndjson:'NDJSON'};
+  $('#fmt').options[0].textContent='Auto ('+names[state.detected]+')';
+  $('#fmt').value=state.format;
+  $('#delimWrap').hidden=$('#hdrWrap').hidden=fmt!=='csv';
+  $('#delim').value=state.delim; $('#hdr').checked=state.header;
+  var whole=fmt==='csv'?'Whole row':'Whole line';
+  $('#target').innerHTML='<option value="">'+whole+'</option>'+state.columns.map(function(c){ return '<option value="'+esc(c.value)+'">'+esc(c.label)+'</option>'; }).join('');
+  $('#target').value=state.target;
+  $('#target').parentElement.hidden=fmt==='lines';
+}
+
+function modeOptions(ex){
+  var r=rt[ex.id]||{}, n=r.groupCount||0, names=r.groupNames||[], h='<option value="match">Whole match</option>', found=false, i;
+  for(i=1;i<=n;i++){ h+='<option value="g:'+i+'">Group '+i+'</option>'; if(ex.mode==='group'&&ex.group===String(i)) found=true; }
+  names.forEach(function(nm){ h+='<option value="g:'+esc(nm)+'">Group &lt;'+esc(nm)+'&gt;</option>'; if(ex.mode==='group'&&ex.group===nm) found=true; });
+  if(ex.mode==='group'&&!found) h+='<option value="g:'+esc(ex.group)+'">Group '+esc(ex.group)+' (not in pattern)</option>';
+  return h+'<option value="template">Template…</option>';
+}
+function renderExtractors(){
+  var h='';
+  state.extractors.forEach(function(ex,k){
+    var flags=['g','i','m','s','u'].map(function(f){
+      var tips={g:'g: count every match in a line, not only the first',i:'i: ignore case',m:'m: ^ and $ match at line breaks',s:'s: dot matches newlines',u:'u: unicode mode'};
+      return '<button data-flag="'+f+'" aria-pressed="'+(ex.flags.indexOf(f)>=0)+'" title="'+tips[f]+'">'+f+'</button>';
+    }).join('');
+    h+='<div class="ex'+(ex.id===state.selected?' sel':'')+(ex.enabled?'':' off')+'" data-id="'+ex.id+'" style="--c:var(--x'+ex.color+')">'+
+      '<div class="ex-head">'+
+        '<input class="ex-name" id="name-'+ex.id+'" value="'+esc(ex.name)+'" aria-label="Extractor name" spellcheck="false" autocomplete="off">'+
+        '<label title="Include in coverage, highlights and export"><input type="checkbox" data-act="toggle"'+(ex.enabled?' checked':'')+'> on</label>'+
+        '<button class="btn ghost" data-act="up" title="Move up. Earlier extractors win when several match a line."'+(k===0?' disabled':'')+'>↑</button>'+
+        '<button class="btn ghost" data-act="copy" title="Copy as a JavaScript regex literal">Copy</button>'+
+        '<button class="btn ghost" data-act="del" title="Remove this extractor">✕</button>'+
+      '</div>'+
+      '<div class="ex-re"><span class="slash">/</span><textarea class="ex-src" id="src-'+ex.id+'" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Regular expression" placeholder="pattern">'+esc(ex.source)+'</textarea><span class="slash">/</span><span class="flags">'+flags+'</span></div>'+
+      '<div class="ex-out"><span class="label">Extract</span><select class="field ex-mode" id="mode-'+ex.id+'" aria-label="What to extract"></select>'+
+        '<input class="field ex-tpl" id="tpl-'+ex.id+'" value="'+esc(ex.template)+'" placeholder="$1-$2" spellcheck="false" autocomplete="off" aria-label="Replacement template" title="Use $1, $2, $<name>, $& like String.replace">'+
+        '<span class="flags tf" role="group" aria-label="Transform the extracted value">'+
+          '<button data-tf="lower" aria-pressed="'+(ex.caseTf==='lower')+'" title="Lowercase the extracted value">abc</button>'+
+          '<button data-tf="upper" aria-pressed="'+(ex.caseTf==='upper')+'" title="Uppercase the extracted value">ABC</button>'+
+          '<button data-tf="strip" aria-pressed="'+(!!ex.strip)+'" title="Strip punctuation and symbols from the extracted value">no punct</button>'+
+        '</span><button class="btn ghost small" data-act="repadd" title="Add a find/replace step that runs on the extracted value">+ Replace</button></div>'+
+      ex.replaces.map(function(p,ri){
+        return '<div class="ex-rep" data-ri="'+ri+'"><span class="label">Replace</span>'+
+          '<span class="box"><span class="slash">/</span><input class="rep-find" id="rf-'+ex.id+'-'+ri+'" value="'+esc(p.find)+'" placeholder="find" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Find pattern"><span class="slash">/</span>'+
+          '<span class="flags"><button data-rflag="g" aria-pressed="'+(p.flags.indexOf('g')>=0)+'" title="g: replace every occurrence, not only the first">g</button><button data-rflag="i" aria-pressed="'+(p.flags.indexOf('i')>=0)+'" title="i: ignore case">i</button></span></span>'+
+          '<span class="slash">→</span>'+
+          '<span class="box"><input class="rep-to" id="rt-'+ex.id+'-'+ri+'" value="'+esc(p.to)+'" placeholder="with (empty removes)" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Replacement template" title="Use $1, $2, $<name>, $& like String.replace"></span>'+
+          '<button class="btn ghost small" data-act="repdel" title="Remove this replace step">✕</button></div>';
+      }).join('')+
+      '<div class="ex-stats"></div>'+
+    '</div>';
+  });
+  h+='<div class="ex un'+(state.selected===ALL?' sel':'')+'" data-id="'+ALL+'" tabindex="0" role="button"><span><b>All extractors</b><br><small>Every value and its count in one list</small></span><span class="num" id="allStat"></span></div>';
+  h+='<div class="ex un'+(state.selected===UN?' sel':'')+'" data-id="'+UN+'" tabindex="0" role="button"><span><b>Unmatched lines</b><br><small>Grouped by shape, to find the next pattern</small></span><span class="num" id="unStat"></span></div>';
+  $('#exList').innerHTML=h;
+  state.extractors.forEach(function(ex){ autosize($('#src-'+ex.id)); updateCard(ex); });
+  updateUnCard();
+}
+function autosize(ta){ if(!ta) return; ta.style.height='auto'; ta.style.height=ta.scrollHeight+'px'; }
+function updateCard(ex){
+  var card=$('#exList .ex[data-id="'+ex.id+'"]'); if(!card) return;
+  var r=rt[ex.id]||{}, res=resultOf(ex), n=state.records.length, st=card.querySelector('.ex-stats'), h;
+  card.classList.toggle('off',!ex.enabled);
+  card.querySelector('.ex-re').classList.toggle('bad',!!r.error);
+  var sel=card.querySelector('.ex-mode'), want=ex.mode==='group'?'g:'+ex.group:ex.mode, opts=modeOptions(ex);
+  if(sel.dataset.h!==opts){ sel.innerHTML=opts; sel.dataset.h=opts; }
+  sel.value=want;
+  card.querySelector('.ex-tpl').hidden=ex.mode!=='template';
+  if(r.error) h='<span class="err">'+esc(r.error)+'</span>';
+  else if(!ex.source) h='Type a pattern to start matching.';
+  else if(!res) h='Matching…';
+  else h='<span class="num"><b>'+fmtN(res.lineCount)+'</b> lines · '+pct(res.lineCount,n)+' · <b>'+fmtN(res.values.length)+'</b> distinct'+
+        (res.matchCount!==res.lineCount?' · '+fmtN(res.matchCount)+' matches':'')+' · '+res.ms+' ms</span>'+
+        '<span class="meter"><i style="width:'+(n?res.lineCount/n*100:0)+'%"></i></span>';
+  st.innerHTML=h;
+}
+function updateUnCard(){
+  var el=$('#unStat'); if(el) el.innerHTML='<b>'+fmtN(cov.unmatched)+'</b> · '+pct(cov.unmatched,cov.n);
+  var d=0; state.extractors.forEach(function(ex){ var res=ex.enabled&&resultOf(ex); if(res) d+=res.values.length; });
+  el=$('#allStat'); if(el) el.innerHTML='<b>'+fmtN(d)+'</b> values';
+}
+
+function renderText(text, ivs){
+  if(!ivs.length) return esc(text);
+  var pts=[0,text.length], i, j;
+  for(i=0;i<ivs.length;i++){ pts.push(ivs[i].s, ivs[i].e); }
+  pts=Array.from(new Set(pts)).sort(function(a,b){ return a-b; });
+  var h='';
+  for(i=0;i<pts.length-1;i++){
+    var a=pts[i], b=pts[i+1], top=null;
+    for(j=0;j<ivs.length;j++) if(ivs[j].s<=a&&ivs[j].e>=b){ top=ivs[j]; break; }
+    var seg=esc(text.slice(a,b));
+    h+= top ? '<mark class="'+top.k+'" style="--c:var(--x'+top.c+')" title="'+esc(top.name)+'">'+seg+'</mark>' : seg;
+  }
+  return h;
+}
+function renderLines(){
+  var view=getView(), ps=state.pageSize, pages=Math.max(1,Math.ceil(view.length/ps));
+  if(state.page>=pages) state.page=pages-1; if(state.page<0) state.page=0;
+  var from=state.page*ps, slice=view.slice(from,from+ps), recs=state.records;
+  var exs=state.extractors.filter(function(ex){ return ex.enabled&&rt[ex.id]&&rt[ex.id].reD&&resultOf(ex); });
+  exs.sort(function(a,b){ return (b.id===state.selected)-(a.id===state.selected); });
+  var h='', LIMIT=4000;
+  for(var x=0;x<slice.length;x++){
+    var idx=slice[x], full=recs[idx], text=full.length>LIMIT?full.slice(0,LIMIT):full, strong=[], weak=[], vals='';
+    for(var k=0;k<exs.length;k++){
+      var ex=exs[k], r=rt[ex.id]; if(!r.result.hit[idx]) continue;
+      var ms=lineMatches(ex,r,text);
+      for(var q=0;q<ms.length;q++){
+        var m=ms[q];
+        if(m.grp){ if(m.ge>m.gs) strong.push({s:m.gs,e:m.ge,c:ex.color,k:'g',name:ex.name}); if(m.e>m.s) weak.push({s:m.s,e:m.e,c:ex.color,k:'m',name:ex.name}); }
+        else if(m.e>m.s) strong.push({s:m.s,e:m.e,c:ex.color,k:'g',name:ex.name});
+        if(q<3) vals+='<b style="--c:var(--x'+ex.color+')" title="'+esc(ex.name+' = '+m.val)+'">'+(m.val===''?'∅':esc(m.val))+'</b>';
+      }
+    }
+    var f=cov.first[idx], stripe=f>=0&&state.extractors[f]?' style="--c:var(--x'+state.extractors[f].color+')"':'';
+    h+='<div class="ln"'+stripe+'><span class="no">'+state.nums[idx]+'</span><span class="tx">'+renderText(text,strong.concat(weak))+
+       (full.length>LIMIT?'<span class="more"> … +'+fmtN(full.length-LIMIT)+' chars</span>':'')+'</span><span class="vals">'+vals+'</span></div>';
+  }
+  if(!slice.length) h='<div class="empty" style="font-family:var(--sans)">'+(recs.length?'No lines match this filter.':'Paste text anywhere on this page, or drop a file, to get started.')+'</div>';
+  var box=$('#lines'); box.innerHTML=h;
+  box.classList.toggle('nowrap',!state.wrap); box.classList.toggle('novals',!state.showVals);
+  $('#viewCount').textContent=view.length?fmtN(from+1)+'–'+fmtN(from+slice.length)+' of '+fmtN(view.length)+' lines':'0 lines';
+  $('#pageNo').value=state.page+1; $('#pageCount').textContent=fmtN(pages);
+  $('#prev').disabled=state.page===0; $('#next').disabled=state.page>=pages-1;
+  $('#search').classList.toggle('bad',searchBad);
+  Array.prototype.forEach.call($('#filterSeg').children,function(b){ b.setAttribute('aria-pressed',b.dataset.f===state.filter); });
+  var sel=selEx(); $('#segSel').textContent=sel?(sel.name||'Selected'):'Selected';
+  var chip='', vx=exById(state.valueEx);
+  if(state.valueFilter!=null&&vx) chip='<span class="chip">'+esc(vx.name)+' = <code>'+(state.valueFilter===''?'(empty)':esc(state.valueFilter))+'</code><button id="chipX" aria-label="Clear value filter">✕</button></span>';
+  else if(state.shapeFilter!=null) chip='<span class="chip">shape <code>'+esc(state.shapeFilter)+'</code><button id="chipX" aria-label="Clear shape filter">✕</button></span>';
+  $('#chipSlot').innerHTML=chip;
+}
+
+function renderAggs(){
+  var sel=selEx(), rows=[], total=0, title, color='var(--ink-3)', isAll=state.selected===ALL, isUn=!isAll&&(state.selected===UN||!sel);
+  if(isAll){
+    title='Values of all extractors';
+    state.extractors.forEach(function(ex){
+      var res=ex.enabled&&resultOf(ex); if(!res) return;
+      for(var j=0;j<res.values.length;j++) rows.push([res.values[j],res.counts[j],ex,res.matchCount]);
+    });
+  } else if(isUn){
+    title='Shapes of unmatched lines';
+    var key=cov.version+'|'+state.mask;
+    if(!shapeCache||shapeCache.key!==key){
+      var map=new Map(), recs=state.records, cnt=cov.count;
+      for(var i=0;i<recs.length;i++) if(!cnt[i]){ var s=mask(recs[i]); map.set(s,(map.get(s)||0)+1); }
+      shapeCache={key:key, rows:Array.from(map.entries())};
+    }
+    rows=shapeCache.rows.slice(); total=cov.unmatched;
+  } else {
+    title='Values of '+(sel.name||'extractor'); color='var(--x'+sel.color+')';
+    var res=resultOf(sel);
+    if(res){ for(var j=0;j<res.values.length;j++) rows.push([res.values[j],res.counts[j]]); total=res.matchCount; }
+  }
+  var distinct=rows.length, q=state.aggQuery.toLowerCase();
+  if(q) rows=rows.filter(function(r){ return r[0].toLowerCase().indexOf(q)>=0||(r[2]&&r[2].name.toLowerCase().indexOf(q)>=0); });
+  if(state.aggSort==='count') rows.sort(function(a,b){ return b[1]-a[1]||(a[0]<b[0]?-1:a[0]>b[0]?1:0); });
+  else rows.sort(function(a,b){ return (isAll?state.extractors.indexOf(a[2])-state.extractors.indexOf(b[2]):0)||a[0].localeCompare(b[0],undefined,{numeric:true})||b[1]-a[1]; });
+  aggRows=rows;
+  var max=0; rows.forEach(function(r){ if(r[1]>max) max=r[1]; });
+  var cur=isUn?state.shapeFilter:state.valueFilter, shown=rows.slice(0,state.aggLimit), h='';
+  for(var k=0;k<shown.length;k++){
+    var v=shown[k][0], c=shown[k][1], rx=shown[k][2];
+    var on=v===cur&&(!rx||rx.id===state.valueEx), rc=rx?'var(--x'+rx.color+')':color;
+    h+='<button class="agg'+(on?' on':'')+'" data-i="'+k+'" style="--c:'+rc+'" title="'+esc((rx?rx.name+' = ':'')+v)+'"><span class="bar" style="width:'+(max?c/max*100:0)+'%"></span>'+
+       '<span class="v'+(v===''?' e':'')+'">'+(rx?'<span class="t">'+esc(rx.name)+'</span>':'')+(v===''?'(empty)':esc(v))+'</span><span class="n">'+fmtN(c)+'</span><span class="p"'+(rx?' title="Share of this extractor\'s matches"':'')+'>'+pct(c,rx?shown[k][3]:total)+'</span></button>';
+  }
+  if(!shown.length) h='<div class="empty">'+(isUn?(cov.n?'Every line is matched by at least one extractor.':'No data loaded.'):(isAll||sel&&sel.source?'No matches yet.':'Type a pattern to see its values.'))+'</div>';
+  $('#aggBody').innerHTML=h;
+  $('#aggTitle').textContent=title;
+  $('#maskSeg').hidden=!isUn;
+  Array.prototype.forEach.call($('#aggSort').children,function(b){ b.setAttribute('aria-pressed',b.dataset.s===state.aggSort); });
+  Array.prototype.forEach.call($('#maskSeg').children,function(b){ b.setAttribute('aria-pressed',b.dataset.m===state.mask); });
+  $('#aggFoot').innerHTML='<span class="num" style="flex:1">'+fmtN(distinct)+' distinct'+(q?' · '+fmtN(rows.length)+' shown by filter':'')+'</span>'+
+    (rows.length>shown.length?'<button class="btn small" id="aggMore">Show '+fmtN(Math.min(1000,rows.length-shown.length))+' more</button>':'');
+}
+
+/* ---------- extractor actions ---------- */
+function nextColor(){ var used={}; state.extractors.forEach(function(e){ used[e.color]=1; }); for(var i=0;i<NCOL;i++) if(!used[i]) return i; return state.extractors.length%NCOL; }
+function addExtractor(p, focus){
+  p=p||{};
+  var flags=String(p.flags||'').replace(/[^gimsuy]/g,'');
+  var ex={id:'e'+(++idSeq), name:String(p.name||'extractor_'+(state.extractors.length+1)), source:String(p.source!=null?p.source:(p.pattern||'')), flags:flags,
+    mode:['match','group','template'].indexOf(p.mode)>=0?p.mode:'match', group:String(p.group||'1'), template:String(p.template||'$1'),
+    caseTf:p.caseTf==='lower'||p.caseTf==='upper'?p.caseTf:'', strip:!!p.strip, enabled:p.enabled!==false,
+    replaces:(Array.isArray(p.replaces)?p.replaces:[]).filter(function(q){ return q&&typeof q==='object'; }).map(function(q){ return {find:String(q.find||''), flags:String(q.flags==null?'g':q.flags).replace(/[^gimsu]/g,''), to:String(q.to||'')}; }), color:nextColor()};
+  state.extractors.push(ex); rt[ex.id]={groupCount:0,groupNames:[]};
+  return ex;
+}
+function select(id){
+  if(state.selected===id) return;
+  state.selected=id; state.valueFilter=null; state.shapeFilter=null; state.aggLimit=300; state.aggQuery=''; $('#aggQuery').value='';
+  if(id===UN) state.filter='unmatched';
+  Array.prototype.forEach.call($('#exList').children,function(c){ c.classList.toggle('sel',c.dataset.id===id); });
+  viewCache=null; state.page=0; renderLines(); renderAggs();
+}
+function exById(id){ for(var i=0;i<state.extractors.length;i++) if(state.extractors[i].id===id) return state.extractors[i]; return null; }
+var timers={};
+function scheduleSoon(ex){ clearTimeout(timers[ex.id]); timers[ex.id]=setTimeout(function(){ if(exById(ex.id)) schedule(ex); },160); }
+function literal(ex){ var r=rt[ex.id]; return r&&r.re&&!r.error ? r.re.toString() : '/'+(ex.source||'(?:)')+'/'+ex.flags; }
+
+var list=$('#exList');
+list.addEventListener('input',function(e){
+  var card=e.target.closest('.ex'), ex=card&&exById(card.dataset.id); if(!ex) return;
+  if(e.target.classList.contains('ex-name')){ ex.name=e.target.value; save(); if(ex.id===state.selected){ $('#segSel').textContent=ex.name||'Selected'; $('#aggTitle').textContent='Values of '+ex.name; } }
+  else if(e.target.classList.contains('ex-src')){ var v=e.target.value.replace(/[\r\n]+/g,''); if(v!==e.target.value) e.target.value=v; ex.source=v; autosize(e.target); scheduleSoon(ex); }
+  else if(e.target.classList.contains('ex-tpl')){ ex.template=e.target.value; scheduleSoon(ex); }
+  else if(e.target.classList.contains('rep-find')||e.target.classList.contains('rep-to')){
+    var rp=ex.replaces[+e.target.closest('.ex-rep').dataset.ri]; if(!rp) return;
+    if(e.target.classList.contains('rep-find')) rp.find=e.target.value; else rp.to=e.target.value;
+    scheduleSoon(ex);
+  }
+});
+list.addEventListener('keydown',function(e){
+  if(e.key==='Enter'&&e.target.classList.contains('ex-src')) e.preventDefault();
+  if((e.key==='Enter'||e.key===' ')&&e.target.classList.contains('un')){ e.preventDefault(); select(e.target.dataset.id); }
+});
+list.addEventListener('change',function(e){
+  var card=e.target.closest('.ex'), ex=card&&exById(card.dataset.id); if(!ex) return;
+  if(e.target.classList.contains('ex-mode')){
+    var v=e.target.value;
+    if(v==='match'||v==='template') ex.mode=v; else { ex.mode='group'; ex.group=v.slice(2); }
+    state.valueFilter=null; schedule(ex);
+    if(v==='template') card.querySelector('.ex-tpl').focus();
+  } else if(e.target.dataset.act==='toggle'){ ex.enabled=e.target.checked; refresh(); }
+});
+list.addEventListener('focusin',function(e){ var card=e.target.closest('.ex'); if(card) select(card.dataset.id); });
+list.addEventListener('click',function(e){
+  var card=e.target.closest('.ex'); if(!card) return;
+  var id=card.dataset.id, ex=exById(id), act=e.target.dataset.act, flag=e.target.dataset.flag;
+  var tf=e.target.dataset.tf, repRow=e.target.closest('.ex-rep'), rflag=e.target.dataset.rflag;
+  if(ex&&act==='repadd'){
+    ex.replaces.push({find:'',flags:'g',to:''}); state.selected=id; renderExtractors(); save();
+    var nf=$('#rf-'+id+'-'+(ex.replaces.length-1)); if(nf) nf.focus(); return;
+  } else if(ex&&act==='repdel'&&repRow){
+    ex.replaces.splice(+repRow.dataset.ri,1); state.selected=id; renderExtractors(); schedule(ex); return;
+  } else if(ex&&rflag&&repRow){
+    var rp=ex.replaces[+repRow.dataset.ri];
+    rp.flags=rp.flags.indexOf(rflag)>=0?rp.flags.replace(rflag,''):rp.flags+rflag;
+    e.target.setAttribute('aria-pressed',rp.flags.indexOf(rflag)>=0); schedule(ex);
+  } else if(ex&&tf){
+    if(tf==='strip') ex.strip=!ex.strip; else ex.caseTf=ex.caseTf===tf?'':tf;
+    Array.prototype.forEach.call(card.querySelectorAll('[data-tf]'),function(b){ b.setAttribute('aria-pressed',b.dataset.tf==='strip'?!!ex.strip:ex.caseTf===b.dataset.tf); });
+    state.valueFilter=null; schedule(ex);
+  } else if(ex&&flag){
+    ex.flags=ex.flags.indexOf(flag)>=0?ex.flags.replace(flag,''):ex.flags+flag;
+    e.target.setAttribute('aria-pressed',ex.flags.indexOf(flag)>=0); schedule(ex);
+  } else if(ex&&act==='del'){
+    state.extractors=state.extractors.filter(function(x){ return x!==ex; }); delete rt[id];
+    if(state.selected===id){ state.selected=state.extractors.length?state.extractors[0].id:UN; state.valueFilter=null; }
+    renderExtractors(); refresh(); return;
+  } else if(ex&&act==='up'){
+    var k=state.extractors.indexOf(ex); if(k>0){ state.extractors.splice(k,1); state.extractors.splice(k-1,0,ex); renderExtractors(); refresh(); } return;
+  } else if(ex&&act==='copy'){ copyText(literal(ex),'Copied '+(ex.name||'regex')+' as a regex literal'); }
+  select(id);
+});
+$('#btnAdd').addEventListener('click',function(){
+  var ex=addExtractor({}); state.selected=ex.id; state.valueFilter=null; state.shapeFilter=null;
+  renderExtractors(); refresh(); var ta=$('#src-'+ex.id); ta.focus(); ta.scrollIntoView({block:'nearest'});
+});
+$('#coverBar').addEventListener('click',function(e){ var id=e.target.dataset.id; if(id){ select(id); var c=$('#exList .ex[data-id="'+id+'"]'); if(c) c.scrollIntoView({block:'nearest'}); } });
+
+/* ---------- lines pane events ---------- */
+function relines(){ viewCache=null; state.page=0; renderLines(); }
+$('#filterSeg').addEventListener('click',function(e){ var f=e.target.dataset.f; if(!f) return; state.filter=f; if(f!=='selected') state.valueFilter=null; if(f!=='unmatched') state.shapeFilter=null; relines(); renderAggs(); });
+var searchTimer=null;
+$('#search').addEventListener('input',function(e){ clearTimeout(searchTimer); searchTimer=setTimeout(function(){ state.search=e.target.value; relines(); },180); });
+$('#chipSlot').addEventListener('click',function(e){ if(e.target.id==='chipX'){ state.valueFilter=null; state.shapeFilter=null; relines(); renderAggs(); } });
+$('#prev').addEventListener('click',function(){ state.page--; renderLines(); $('#linesScroll').scrollTop=0; });
+$('#next').addEventListener('click',function(){ state.page++; renderLines(); $('#linesScroll').scrollTop=0; });
+$('#pageNo').addEventListener('change',function(e){ state.page=(parseInt(e.target.value,10)||1)-1; renderLines(); $('#linesScroll').scrollTop=0; });
+$('#pageSize').addEventListener('change',function(e){ state.pageSize=+e.target.value; state.page=0; renderLines(); save(); });
+$('#wrap').addEventListener('change',function(e){ state.wrap=e.target.checked; renderLines(); save(); });
+$('#showVals').addEventListener('change',function(e){ state.showVals=e.target.checked; renderLines(); save(); });
+
+// Select text in a line to start a new extractor from it.
+var pop=$('#selPop'), popText='';
+function escapeRe(s){ return s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&'); }
+$('#lines').addEventListener('mouseup',function(e){
+  setTimeout(function(){
+    var s=window.getSelection(), t=s?s.toString():'';
+    if(!t||t.length>300||/[\r\n]/.test(t)||!s.anchorNode||!$('#lines').contains(s.anchorNode)){ pop.hidden=true; return; }
+    popText=t; pop.hidden=false;
+    pop.style.left=Math.min(e.clientX+8,window.innerWidth-230)+'px'; pop.style.top=Math.min(e.clientY+12,window.innerHeight-40)+'px';
+  },0);
+});
+document.addEventListener('mousedown',function(e){ if(e.target!==pop) pop.hidden=true; });
+$('#linesScroll').addEventListener('scroll',function(){ pop.hidden=true; });
+pop.addEventListener('click',function(){
+  pop.hidden=true;
+  var ex=addExtractor({source:escapeRe(popText)}); state.selected=ex.id; state.valueFilter=null; state.shapeFilter=null;
+  renderExtractors(); schedule(ex); var ta=$('#src-'+ex.id); ta.focus(); ta.scrollIntoView({block:'nearest'});
+});
+
+/* ---------- aggregate pane events ---------- */
+$('#aggBody').addEventListener('click',function(e){
+  var b=e.target.closest('.agg'); if(!b) return;
+  var row=aggRows[+b.dataset.i], v=row[0], isAll=state.selected===ALL;
+  if(!isAll&&(state.selected===UN||!selEx())){ state.shapeFilter=state.shapeFilter===v?null:v; state.filter='unmatched'; }
+  else {
+    var vid=isAll?row[2].id:state.selected, same=state.valueFilter===v&&state.valueEx===vid;
+    state.valueFilter=same?null:v; state.valueEx=vid; state.filter='selected';
+  }
+  relines(); renderAggs();
+});
+$('#aggQuery').addEventListener('input',function(e){ state.aggQuery=e.target.value; state.aggLimit=300; renderAggs(); });
+$('#aggSort').addEventListener('click',function(e){ if(e.target.dataset.s){ state.aggSort=e.target.dataset.s; renderAggs(); } });
+$('#maskSeg').addEventListener('click',function(e){ if(e.target.dataset.m){ state.mask=e.target.dataset.m; state.shapeFilter=null; relines(); renderAggs(); } });
+$('#aggFoot').addEventListener('click',function(e){ if(e.target.id==='aggMore'){ state.aggLimit+=1000; renderAggs(); } });
+$('#aggCopy').addEventListener('click',function(){
+  copyText(aggRows.map(function(r){ return (r[2]?r[2].name.replace(/[\t\n]/g,' ')+'\t':'')+r[0].replace(/[\t\n]/g,' ')+'\t'+r[1]; }).join('\n'),'Copied '+fmtN(aggRows.length)+' rows as TSV');
+});
+
+/* ---------- data events ---------- */
+$('#fmt').addEventListener('change',function(e){ state.format=e.target.value; state.target=''; dataChanged(); });
+$('#delim').addEventListener('change',function(e){ state.delim=e.target.value; state.target=''; dataChanged(); });
+$('#hdr').addEventListener('change',function(e){ state.header=e.target.checked; dataChanged(); });
+$('#target').addEventListener('change',function(e){ state.target=e.target.value; dataChanged(); });
+var dlgLoad=$('#dlgLoad'), dlgExport=$('#dlgExport');
+$('#btnLoad').addEventListener('click',function(){ $('#pasteBox').value=''; dlgLoad.showModal(); $('#pasteBox').focus(); });
+$('#btnClear').addEventListener('click',function(){
+  state.rawText=''; state.sourceName=''; state.isSample=false; state.format='auto'; state.detected='lines'; state.target='';
+  dataChanged(); toast('Data cleared. Extractors are kept.');
+});
+// Drag the right edge of the extractor column to resize it.
+(function(){
+  var grid=$('.grid'), h=$('#exResize'), startX=0, startW=0;
+  var apply=function(w){
+    w=Math.max(240,Math.min(w,grid.clientWidth*0.7));
+    grid.style.setProperty('--exw',Math.round(w)+'px');
+    Array.prototype.forEach.call(document.querySelectorAll('.ex-src'),autosize);
+    return Math.round(w);
+  };
+  var sw=load('reb:exw'); if(typeof sw==='number') apply(sw);
+  h.addEventListener('pointerdown',function(e){ e.preventDefault(); startX=e.clientX; startW=$('#paneEx').getBoundingClientRect().width; h.setPointerCapture(e.pointerId); h.classList.add('on'); });
+  h.addEventListener('pointermove',function(e){ if(h.classList.contains('on')) apply(startW+e.clientX-startX); });
+  var end=function(){ if(!h.classList.contains('on')) return; h.classList.remove('on'); store('reb:exw',Math.round($('#paneEx').getBoundingClientRect().width)); };
+  h.addEventListener('pointerup',end); h.addEventListener('pointercancel',end);
+  h.addEventListener('dblclick',function(){ store('reb:exw',apply(350)); });
+})();
+Array.prototype.forEach.call(document.querySelectorAll('[data-close]'),function(b){ b.addEventListener('click',function(){ b.closest('dialog').close(); }); });
+$('#btnUsePaste').addEventListener('click',function(){ var t=$('#pasteBox').value; if(!t.trim()){ toast('Nothing pasted yet'); return; } dlgLoad.close(); loadData(t,'pasted text'); });
+$('#btnSample').addEventListener('click',function(){ dlgLoad.close(); loadData(sampleCsv(),'sample-app-log.csv',true); });
+$('#pasteBox').addEventListener('paste',function(e){
+  var t=e.clipboardData&&e.clipboardData.getData('text/plain');
+  if(t&&t.length>20000){ e.preventDefault(); dlgLoad.close(); loadData(t,'pasted text'); }
+});
+function readFile(f){ if(!f) return; f.text().then(function(t){ if(dlgLoad.open) dlgLoad.close(); loadData(t,f.name); }).catch(function(){ toast('Could not read that file'); }); }
+$('#fileIn').addEventListener('change',function(e){ readFile(e.target.files[0]); e.target.value=''; });
+document.addEventListener('paste',function(e){
+  var t=e.target, tag=t&&t.tagName;
+  if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||(t&&t.isContentEditable)) return;
+  if(dlgExport.open) return;
+  var cd=e.clipboardData; if(!cd) return;
+  if(cd.files&&cd.files.length){ e.preventDefault(); readFile(cd.files[0]); return; }
+  var text=cd.getData('text/plain'); if(!text||!text.trim()) return;
+  e.preventDefault(); if(dlgLoad.open) dlgLoad.close(); loadData(text,'pasted text');
+});
+var dragDepth=0;
+window.addEventListener('dragenter',function(e){ e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragleave',function(){ if(--dragDepth<=0){ dragDepth=0; document.body.classList.remove('dragging'); } });
+window.addEventListener('dragover',function(e){ e.preventDefault(); });
+window.addEventListener('drop',function(e){
+  e.preventDefault(); dragDepth=0; document.body.classList.remove('dragging');
+  var dt=e.dataTransfer; if(!dt) return;
+  if(dt.files&&dt.files.length) readFile(dt.files[0]);
+  else { var t=dt.getData('text/plain'); if(t&&t.trim()) loadData(t,'dropped text'); }
+});
+
+/* ---------- export ---------- */
+function identParts(name){ return String(name).split(/[^A-Za-z0-9]+/).filter(Boolean); }
+function camel(name,i){ var p=identParts(name); if(!p.length) return 'extractor'+(i+1); var s=p.map(function(w,k){ return k?w.charAt(0).toUpperCase()+w.slice(1):w.charAt(0).toLowerCase()+w.slice(1); }).join(''); return /^\d/.test(s)?'_'+s:s; }
+function pascal(name,i){ var c=camel(name,i).replace(/^_/,''); return c.charAt(0).toUpperCase()+c.slice(1); }
+function upper(name,i){ var p=identParts(name); var s=p.length?p.join('_').toUpperCase():'EXTRACTOR_'+(i+1); return /^\d/.test(s)?'_'+s:s; }
+function unique(names){ var seen={}; return names.map(function(n){ if(seen[n]){ seen[n]++; return n+seen[n]; } seen[n]=1; return n; }); }
+function groupRef(g){ return /^\d+$/.test(g)?'m['+g+']':(/^[A-Za-z_$][\w$]*$/.test(g)?'m.groups.'+g:'m.groups['+JSON.stringify(g)+']'); }
+function pickExpr(ex){
+  var b=basePick(ex);
+  var reps=ex.replaces.filter(function(p){ return p.find; });
+  if(!ex.caseTf&&!ex.strip&&!reps.length) return b;
+  if(ex.mode==='group') b='('+b+" ?? '')";
+  reps.forEach(function(p){ b+='.replace('+new RegExp(p.find,p.flags).toString()+', '+JSON.stringify(p.to)+')'; });
+  if(ex.strip) b+=".replace(/[\\p{P}\\p{S}]/gu, '')";
+  if(ex.caseTf) b+=ex.caseTf==='lower'?'.toLowerCase()':'.toUpperCase()';
+  return b;
+}
+function basePick(ex){
+  if(ex.mode==='group') return groupRef(String(ex.group));
+  if(ex.mode==='template'){
+    return '`'+parseTemplate(ex.template||'').map(function(p){
+      if(typeof p==='string') return p.replace(/[`\\]/g,'\\$&').replace(/\$\{/g,'\\${');
+      return '${'+(p.name!=null?groupRef(p.name):'m['+p.n+']')+" ?? ''}";
+    }).join('')+'`';
+  }
+  return 'm[0]';
+}
+function describe(ex){ return (ex.mode==='group'?'group '+ex.group:ex.mode==='template'?'template '+ex.template:'whole match')+(ex.replaces.some(function(p){ return p.find; })?', find/replace':'')+(ex.strip?', punctuation stripped':'')+(ex.caseTf?', '+ex.caseTf+'case':''); }
+function genCode(kind){
+  if(kind==='json') return JSON.stringify(state.extractors.map(plain),null,2);
+  var exs=state.extractors.filter(function(ex){ return ex.enabled&&ex.source&&rt[ex.id]&&rt[ex.id].re&&!rt[ex.id].error; });
+  var n=state.records.length, ep=state.esm?'export ':'', L=[];
+  var tgt=state.target===''?(state.activeFormat==='csv'?'each whole row':'each whole line'):
+    (state.activeFormat==='csv'?'CSV column "'+((state.columns[+state.target]||{}).label||state.target)+'"':'JSON field "'+state.target+'"');
+  L.push('// Built with Regex Extractor Bench against '+(state.sourceName||'data')+' ('+fmtN(n)+' records).');
+  L.push('// Patterns are applied to '+tgt+'.');
+  L.push('');
+  if(!exs.length){ L.push('// No enabled extractors with a valid pattern yet.'); return L.join('\n'); }
+  var stat=function(ex){ var res=resultOf(ex); return res?pct(res.lineCount,n)+' of lines, '+fmtN(res.values.length)+' distinct':'not measured'; };
+  if(kind==='literals'){
+    var names=unique(exs.map(camel));
+    exs.forEach(function(ex,i){ L.push('// '+ex.name+': '+describe(ex)+' · '+stat(ex)); L.push(ep+'const '+names[i]+' = '+literal(ex)+';'); L.push(''); });
+  } else if(kind==='functions'){
+    var cn=unique(exs.map(upper)), fn=unique(exs.map(pascal));
+    exs.forEach(function(ex,i){
+      var g=ex.flags.indexOf('g')>=0;
+      L.push('const '+cn[i]+'_RE = '+literal(ex)+';');
+      L.push('/** '+ex.name+': '+describe(ex)+' ('+stat(ex)+'). Returns '+(g?'every value found in the line.':'the value, or null when the line does not match.')+' */');
+      L.push(ep+'function extract'+fn[i]+'(line) {');
+      if(g) L.push('  return Array.from(line.matchAll('+cn[i]+'_RE), (m) => '+pickExpr(ex)+');');
+      else { L.push('  const m = '+cn[i]+'_RE.exec(line);'); L.push('  return m ? '+pickExpr(ex)+' : null;'); }
+      L.push('}'); L.push('');
+    });
+  } else {
+    L.push(ep+'const EXTRACTORS = [');
+    exs.forEach(function(ex){ L.push('  { name: '+JSON.stringify(ex.name)+', re: '+literal(ex)+', pick: (m) => '+pickExpr(ex)+' }, // '+stat(ex)); });
+    L.push('];'); L.push('');
+    L.push('/** Every extractor that matches, keyed by name. Patterns with the g flag give an array of values. */');
+    L.push(ep+'function extract(line) {');
+    L.push('  const out = {};');
+    L.push('  for (const { name, re, pick } of EXTRACTORS) {');
+    L.push('    if (re.global) {');
+    L.push('      const all = Array.from(line.matchAll(re), pick);');
+    L.push('      if (all.length) out[name] = all;');
+    L.push('    } else {');
+    L.push('      const m = re.exec(line);');
+    L.push('      if (m) out[name] = pick(m);');
+    L.push('    }');
+    L.push('  }');
+    L.push('  return out;');
+    L.push('}'); L.push('');
+    L.push('/** The first extractor that matches, in list order, or null. */');
+    L.push(ep+'function classify(line) {');
+    L.push('  for (const { name, re, pick } of EXTRACTORS) {');
+    L.push('    re.lastIndex = 0;');
+    L.push('    const m = re.exec(line);');
+    L.push('    if (m) return { name, value: pick(m) };');
+    L.push('  }');
+    L.push('  return null;');
+    L.push('}');
+  }
+  return L.join('\n').replace(/\n+$/,'\n');
+}
+function renderExport(){
+  var k=state.exportKind, ta=$('#exportCode');
+  Array.prototype.forEach.call($('#exportSeg').children,function(b){ b.setAttribute('aria-pressed',b.dataset.k===k); });
+  ta.value=genCode(k); ta.readOnly=k!=='json';
+  $('#btnImport').hidden=k!=='json'; $('#esmWrap').hidden=k==='json'; $('#esm').checked=state.esm;
+  var off=state.extractors.filter(function(ex){ return !ex.enabled||!ex.source||(rt[ex.id]&&rt[ex.id].error); }).length;
+  $('#exportNote').textContent=k==='json'?'Keep this JSON to restore the list later. Paste one here and load it to replace the current extractors.'
+    :(off?off+' extractor'+(off>1?'s are':' is')+' left out (switched off, empty or invalid).':'Extractors are emitted in list order.');
+}
+$('#btnExport').addEventListener('click',function(){ renderExport(); dlgExport.showModal(); });
+$('#exportSeg').addEventListener('click',function(e){ if(e.target.dataset.k){ state.exportKind=e.target.dataset.k; renderExport(); save(); } });
+$('#esm').addEventListener('change',function(e){ state.esm=e.target.checked; renderExport(); save(); });
+$('#btnCopyCode').addEventListener('click',function(){ copyText($('#exportCode').value,'Copied to clipboard'); });
+$('#btnImport').addEventListener('click',function(){
+  var arr; try{ arr=JSON.parse($('#exportCode').value); }catch(e){ toast('That is not valid JSON: '+e.message); return; }
+  if(!Array.isArray(arr)||!arr.length){ toast('Expected a JSON array of extractors'); return; }
+  setExtractors(arr); dlgExport.close(); toast('Loaded '+arr.length+' extractor'+(arr.length>1?'s':''));
+});
+function setExtractors(arr){
+  state.extractors=[]; rt={}; engine.queue=[];
+  arr.forEach(function(p){ if(p&&typeof p==='object') addExtractor(p); });
+  state.selected=state.extractors.length?state.extractors[0].id:UN; state.valueFilter=null; state.shapeFilter=null;
+  renderExtractors(); state.extractors.forEach(schedule); refresh();
+}
+
+/* ---------- misc ---------- */
+var toastTimer=null;
+function toast(msg){ var t=$('#toast'); t.textContent=msg; t.hidden=false; (document.querySelector('dialog[open]')||document.body).appendChild(t); clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.hidden=true; },2600); }
+function copyText(text,okMsg){
+  var fallback=function(){
+    var ta=document.createElement('textarea'); ta.value=text; ta.style.cssText='position:fixed;opacity:0;top:0;left:0';
+    (document.querySelector('dialog[open]')||document.body).appendChild(ta); ta.select();
+    var ok=false; try{ ok=document.execCommand('copy'); }catch(e){}
+    ta.remove(); toast(ok?okMsg:'Copy was blocked here. Select the text and copy it manually.');
+  };
+  try{ navigator.clipboard.writeText(text).then(function(){ toast(okMsg); },fallback); }catch(e){ fallback(); }
+}
+
+/* ---------- boot ---------- */
+var saved=load('reb:v1')||{};
+if([100,250,1000].indexOf(saved.pageSize)>=0) state.pageSize=saved.pageSize;
+if(typeof saved.wrap==='boolean') state.wrap=saved.wrap;
+if(typeof saved.showVals==='boolean') state.showVals=saved.showVals;
+if(saved.exportKind) state.exportKind=saved.exportKind;
+state.esm=!!saved.esm;
+$('#pageSize').value=state.pageSize; $('#wrap').checked=state.wrap; $('#showVals').checked=state.showVals;
+(Array.isArray(saved.extractors)&&saved.extractors.length?saved.extractors:SAMPLE_EXTRACTORS).forEach(function(p){ addExtractor(p); });
+state.selected=state.extractors[0].id;
+renderExtractors();
+loadData(sampleCsv(),'sample-app-log.csv',true);
+})();
+</script>
+</body>
+</html>
